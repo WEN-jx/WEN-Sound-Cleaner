@@ -1,8 +1,7 @@
 # WEN Sound Cleaner · 项目长期约定
 
-> **详细硬约束已拆到** `.workbuddy-ai/stage-constraints.md`（Stage 5–9 + 已封板 + Platform 接入，**动模块前必看**）。
-> 踩坑 → `gotchas.md`；日常 → `memory/YYYY-MM-DD.md`（append-only）。
-> 报告全在 `.workbuddy-ai/`：V1 总 = `v1-final-seal-report.md`；`step3-*` 9 份（**互不相同勿覆盖**）；Platform = `platform-integration/`（stage0–5 + `stage6-pre-construction-audit.md` + `stage6-pre-git-baseline-report.md`，先看 `stage5-delivery-report.md`）。
+> **深水区硬约束全在** `.workbuddy-ai/stage-constraints.md`（Stage 5–9 + 已封板 + Platform 接入，**动模块前必看**）。踩坑 → `gotchas.md`；日常 → `memory/YYYY-MM-DD.md`（append-only）。
+> 报告：V1 总 = `v1-final-seal-report.md`；`step3-*` 9 份（**互不相同勿覆盖**）；Platform = `platform-integration/`（stage0–5 + stage6-pre 两份，先看 `stage5-delivery-report.md`）。
 > 编号：**Stage 9 = 音效包管理与空文件夹清理**；托盘/关闭保护/任务进度保护 = 非编号增强。
 
 ## 基本信息
@@ -12,15 +11,15 @@
 - `dotnet` 不在 PATH：`"C:/Program Files/dotnet/dotnet.exe"`（SDK 10.0.401 / 运行时 10.0.12）。Python = `C:/Users/W E N/.workbuddy-ai/binaries/python/versions/3.13.12/python.exe`。
 - **TFM**：`Core`/`Tests`/`Benchmarks` = `net10.0`；`App`/`UiTests` = `net10.0-windows`（`UseWPF=true`, `Platforms=x64`）；Platform `Contracts`/`SDK` = `net10.0` ⇒ 零跨 TFM 成本。
 - 目录：`src/WENSoundCleaner.Core/`（**不许出现任何 UI 类型**）、`src/WENSoundCleaner.App/`（WPF 外壳）、`tests/WENSoundCleaner.Tests/`、`tests/WENSoundCleaner.UiTests/`（真 `Show()`）、`tools/WENSoundCleaner.Benchmarks/`（手动跑）、`docs/`、`dist/`（gitignore）。
-- 正式库基线：`372,097,024 B`、`user_version=2`、3 表、**7 索引**、`5 / 537,953 / 142`（2026-10-13 复核一致，**未被迁移**）。SHA-256 = `675ebc9bd8ab07bcf0701cefe5cee4131c4a98ec624e39e4ac1cf30915c9f17e`。
-- 测试基线 **Core 732 / UI 212**（Core 原 700 + 32 接入测试）。正式音效库：`H:\2`、`H:\1`、`H:\SFX`、`H:\AMB`、`H:\新下载`（约 58.4 万条目）。
+- 正式库基线：`372,097,024 B`、`user_version=2`、3 表、**7 索引**、`5 / 537,953 / 142`。SHA-256 = `675ebc9bd8ab07bcf0701cefe5cee4131c4a98ec624e39e4ac1cf30915c9f17e`。**每次施工后必复核未被迁移。**
+- 测试基线：**Core 760 / UI 238**（2026-10-13，Stage 6-C 后）。正式音效库：`H:\2`、`H:\1`、`H:\SFX`、`H:\AMB`、`H:\新下载`（约 58.4 万条目）。
 - Platform 源码（**只读，不得改**）：`E:\WorkBuddy Ai\2026-10-12-21-01-52\WEN-Audio-Platform\`，Version **1.0.0**。
 
 ## ⭐ Git 基线（2026-10-13 建立，**取代「无 .git」旧结论**）
-- 仓库根 = 项目根 `.git`，分支 **`main`**；跟踪 364 文件；`core.autocrlf = true`（机器级 ⇒ LF→CRLF 警告，无害）。
-- 基线提交 **`5b4d8534eaf251fffbd36dbc8595b619527aa191`**（`chore: establish WEN Sound Cleaner version control baseline`，363 文件 / 5.01 MB）；后续 `b30329e`/`f24773f`/`d395547`/`95752b3`；**基线不得 amend**。
-- `.gitignore` = 标准 `dotnet new gitignore` 482 行**原样保留** + 末尾**追加** `dist/`、`.workbuddy-ai/tmp/`、`*.test.db`。排除 2,082（bin+obj 2,030 / tmp 40 / dist 12）。
-- `.workbuddy-ai/` **分类判断**（**非整目录忽略**）：纳入 报告 / `memory/` / `tools/` / `platform-integration/`。
+- 仓库根 = 项目根 `.git`，分支 **`main`**；`core.autocrlf = true`（机器级 ⇒ LF→CRLF 警告无害）。
+- 基线提交 **`5b4d8534eaf251fffbd36dbc8595b619527aa191`**（363 文件 / 5.01 MB）；后续 `b30329e`/`f24773f`/`d395547`/`95752b3`/`956a7ca`/`2d239fc`/`46eaf71`/`8702e18`；**基线不得 amend**。
+- `.gitignore` = 标准 `dotnet new gitignore` 原样 + 末尾追加 `dist/`、`.workbuddy-ai/tmp/`、`*.test.db`。`.workbuddy-ai/` **非整目录忽略**：纳入 报告/`memory/`/`tools/`/`platform-integration/`。
+- 每次提交前 `git diff --cached --name-only | grep -Ei "\.db$|/bin/|/obj/|dist/|\.ico$|\.exe$"` 必须为空。
 - ⚠️ **遗留**：`Core.csproj:38` 引用**仓库外** Platform SDK ⇒ **全新克隆无法编译**（Stage 6 §五处理）。
 - ⚠️ 现在**可以**用 `git diff`/`git log` 做交付说明，但**仍不得伪造历史**（Stage 0–5 无提交记录，不可补造）。
 
@@ -41,17 +40,19 @@
 ## 测试约定
 - 断言守住「行为」，不许为过测试放宽阈值或删测试；不许 `#pragma warning disable`。目标 **0 警告 0 错误**、100% 通过。
 - 轻量回归 `dotnet test`（`ScaleTests` 用 2 万行）；30 万行验证是手动 `tools/WENSoundCleaner.Benchmarks`（stage7/8 用假回收站，**`--mode realdb` 只在正式库副本上跑**）。
-- ⭐⭐ **新增回归测试后必须 RED-CHECK**：撤掉修复确认测试变红再恢复。**一个「能通过」的测试不代表它真的在测东西。**
+- ⭐⭐ **新增回归测试后必须 RED-CHECK**：撤掉修复确认测试变红再恢复。**一个「能通过」的测试不代表它真的在测东西；一个「变红了」的 RED-CHECK 也可能是假证据 —— 必须确认变红的原因正是撤掉的那一行。**
 - ⭐⭐ **恒真/恒假断言是最大假证据来源**：① 不存在的路径 ⇒ 恒真；② 缺前置状态 ⇒ 恒假；③ 两条路径返回同一值 ⇒ 恒真。**写「X 被挡住」前先断一条前置条件证明「没有该因素时 X 本来是通的」；断言挑「只有目标路径才成立」的量。**
 - ⭐⭐ **UI 测试 `task.GetAwaiter().GetResult()` 直接写 = 自死锁**（续体投递到 `DispatcherSynchronizationContext`）。必须先 `StaTestHost.WaitUntil(() => task.IsCompleted, ...)` 再取结果。
 - ⚠️ **「等固定时长」不能当「等状态」用**；并发测试用 `TaskCompletionSource`/`Barrier` 造确定性同步点，**不许 `Thread.Sleep` 猜时序**（见 `ui-timing-stability-report.md`）。
 - ⭐ **测试里读数据库文件不能用 `File.ReadAllBytes`**（与 SQLite 池持有的可写句柄冲突 ⇒ `IOException`）；用 `FileStream(..., FileShare.ReadWrite | FileShare.Delete)`。
+- ⭐ **WPF 面板默认 `Collapsed` 时元素不参与布局** ⇒ `ItemsControl` 不生成项容器 ⇒ 里面的按钮不在视觉树里。UI 测试必须先 `Shell.Open(...)` 再 `PumpDispatcher`。`ItemsControl` 里按钮的 `DataContext` 就是那个项模型。
+- ⭐ `net10.0-windows` 里 `Assert.Equal(["a","b"], x)` 可能推断不出类型 ⇒ 一律写 `new[] { ... }`。
 - 只读校验真实库：`.workbuddy-ai/tools/check-real-db.py`（`mode=ro`）。
 
 ## ⚠️ 本机硬件不稳（蓝屏）
 2026-10-09 诊断：**根因 = 内存子系统在 DOCP/XMP 3600MHz 下不稳定（硬件层），非本项目代码**（开机→蓝屏仅 60 秒）。⇒ **内存问题处理前不要跑大规模磁盘 IO 测试；期间的「通过/失败次数」不宜作强证据。**（用户已「暂缓排查」）
 
-## 回收站 / 删除（**已根治，不要回退**）
+## 回收站 / 删除（**已根治，不要回退**；细节见 `gotchas.md` §回收站）
 - ⭐⭐ **根因**：回收站 95.56% 是 SQLite 的 `.db-journal`（安全软件进程级挂钩删除 API；`journal_mode=delete`）。次要：`Directory.Delete` 每目录 1 条。
 - ✅ **Plan B**：`DatabaseService(path, journalMode = null)` 默认 `null` ⇒ 生产字节级不变，测试统一传 `"memory"`；`RealDelete.DeleteDirectory` 用 P/Invoke + `FILE_FLAG_DELETE_ON_CLOSE`，**绝不退回** `Directory.Delete`。
 - ⭐ **永久删除正确姿势**：文件 `FileOptions.DeleteOnClose`；目录 P/Invoke `CreateFileW` + `FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_DELETE_ON_CLOSE`。⚠️ `rm -rf` 删临时目录照样进回收站。
@@ -59,8 +60,6 @@
 - 清理用 `.workbuddy-ai/tools/clean-recycle-test-artifacts.py`（默认 dry-run，**绝不清空整个回收站**）。⚠️ agent 单轮最多删 50 个文件。
 
 ## 当前进展锚点
-- **V1 已封板**（2026-10-12，版本 1.0.0，可发布）。
-- **Platform 接入 Stage 0–5 已完成**（默认关闭，逐字节兼容单机）。
-- **Stage 6-PRE Git 基线已建立**（见上）。
-- **Stage 6 施工前审计已完成** → R1–R6 全部确认仍存在（详见 `stage-constraints.md` §Platform 接入）。
-- **Stage 6 正式施工进行中**：6-A 生产启动接线（R1）/ 6-B 授权闭环（R2）/ 6-C 授权 UI / 6-D 可靠性（R3–R6）/ 6-E 测试 19 项 + RED-CHECK / §五 跨仓库 SDK 依赖方案 / §八 验收报告 15 项。
+- **V1 已封板**（2026-10-12，版本 1.0.0，可发布）。**Platform 接入 Stage 0–5 已完成**（默认关闭，逐字节兼容单机）。**Stage 6-PRE Git 基线已建立**。
+- **Stage 6 正式施工进行中**：6-A 生产启动接线（R1，`2d239fc`）/ 6-B 授权闭环（R2，`46eaf71`）/ 6-C 授权 UI（`8702e18`）/ 6-D 可靠性（R3–R6）/ 6-E 测试 19 项 + RED-CHECK / §五 跨仓库 SDK 依赖方案 / §八 验收报告 15 项。
+- **Stage 6 完成后立即停止**：不自动开始 Stage 7、不自动开展三应用联合测试，等用户审阅。
