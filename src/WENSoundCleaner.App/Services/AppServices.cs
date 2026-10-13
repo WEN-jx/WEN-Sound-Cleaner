@@ -48,6 +48,11 @@ public sealed class AppServices
         Checkpoints = new JobCheckpointStore(paths.JobCheckpointFile);
         UiSettings = new UiSettingsStore(paths.UiSettingsFile);
 
+        // Platform 接入的【用户配置】（默认关闭）。
+        // ⚠️ 这里只是把「读/写那份 JSON」的能力准备好 —— 它本身不建任何 SDK 对象、
+        //    不碰任何管道。要不要真的接入由构造参数 platformOptions 决定（见下）。
+        PlatformSettings = new PlatformSettingsStore(paths.PlatformSettingsFile);
+
         // 音频库状态快照 + 启动变动检测（阶段 6）。
         // ⚠️ 它只【读】磁盘顶层条目名来做比较 —— 不扫描、不动文件、不改数据库。
         //    写快照只在「整库扫描完整确认」「正常退出」两个任务级时点发生。
@@ -209,6 +214,15 @@ public sealed class AppServices
     public UiSettingsStore UiSettings { get; }
 
     /// <summary>
+    /// Platform 接入的用户配置（是否接入、管道名）。
+    ///
+    /// ⚠️ 它默认是「不接入」。用户改了这个文件之后需要【重启程序】才生效 ——
+    ///    因为「接入 / 不接入」决定了组合根里要不要构造网关，
+    ///    而组合根在进程启动时就定下来了（见 <see cref="CreateDefault()"/>）。
+    /// </summary>
+    public PlatformSettingsStore PlatformSettings { get; }
+
+    /// <summary>
     /// 「音频库状态快照」的读写（阶段 6）。
     ///
     /// 它在两个时点被写入：一次**完整确认**的整库扫描结束之后、程序正常退出之前。
@@ -336,10 +350,57 @@ public sealed class AppServices
     public IPlatformGateway? Platform { get; }
 
     /// <summary>
-    /// 按默认数据目录（E:\WEN Sound Cleaner Data）建立服务。
-    /// 创建目录和初始化数据库都可以重复执行，不会因为已经存在而报错。
+    /// 按默认数据目录（E:\WEN Sound Cleaner Data）建立服务，
+    /// 并**按用户配置**决定要不要接入 WEN Audio Platform。
+    ///
+    /// ============================================================
+    /// 【这是生产启动唯一的服务入口】
+    /// ============================================================
+    /// 它会读一次 <c>Database\platform-settings.json</c>：
+    ///   · 文件不存在 / 内容损坏 / <c>enabled</c> 不为 true
+    ///     → 走**完全不接入**的路径，行为与 V1.0.0 逐字节一致
+    ///       （连一个 SDK 对象、一条管道都不会建）；
+    ///   · 明确写着 <c>enabled: true</c>
+    ///     → 走接入路径，**构造**网关 —— 但**仍然不连接**。
+    ///       连接是 App 启动流程后面显式做的一步（见 <c>App.StartPlatformConnection</c>）。
+    ///
+    /// ⚠️ 读配置这件事不碰数据库、不建任何目录之外的东西 —— 一次小的文件读取而已；
+    ///    读失败也只会得到「不接入」，绝不让启动失败。
     /// </summary>
-    public static AppServices CreateDefault() => Create(AppPaths.Default);
+    public static AppServices CreateDefault()
+        => CreateFromSettings(
+            AppPaths.Default,
+            new WindowsRecycleBinService(),
+            new RecycleBinLayout(CurrentUserSid()),
+            directoryRecycleBin: null);
+
+    /// <summary>
+    /// 按指定数据目录建立服务，并**按该目录下的用户配置**决定要不要接入 Platform。
+    ///
+    /// ⚠️ 单独抽出来，是为了让「配置 → 要不要接入」这条判断能在测试里被断言 ——
+    ///    <see cref="CreateDefault()"/> 走的是真实数据目录，测试碰不得。
+    ///    生产的 <see cref="CreateDefault()"/> 与它**逻辑完全相同**，只是路径不同。
+    ///
+    /// <paramref name="paths"/> 指向的目录里若没有 <c>platform-settings.json</c>
+    /// （或文件损坏），结果就是「不接入」。
+    /// </summary>
+    public static AppServices CreateFromSettings(
+        AppPaths paths,
+        IRecycleBinService recycleBin,
+        IRecycleBinLocator recycleBinLocator,
+        IDirectoryRecycleBinService? directoryRecycleBin = null)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+
+        var settings = new PlatformSettingsStore(paths.PlatformSettingsFile).Load();
+
+        return CreateWithPlatform(
+            paths,
+            recycleBin,
+            recycleBinLocator,
+            directoryRecycleBin,
+            settings.ToOptions());
+    }
 
     /// <summary>
     /// 按指定数据目录建立服务，使用真正的 Windows 回收站实现。

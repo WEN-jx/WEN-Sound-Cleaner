@@ -62,6 +62,18 @@ public sealed class AppPaths
     public string UiSettingsFile => Path.Combine(DatabaseDirectory, "ui-settings.json");
 
     /// <summary>
+    /// 「Platform 接入」的用户配置（是否接入、管道名等）。
+    ///
+    /// ⚠️ 和 <see cref="UiSettingsFile"/> 放在一起、也同样是「和数据目录同生共死的小文件」，
+    ///    但它是【独立的一份】—— 因为「要不要接入 Platform」不是界面偏好，
+    ///    而是这台机器是否参与生态的【显式决定】，语义完全不同，不该混在同一个文件里。
+    ///
+    /// ⚠️ 文件不存在（或损坏）⇒ 一律当作「不接入」。这是刻意的：
+    ///    接入必须先由用户显式打开，程序绝不替用户决定。
+    /// </summary>
+    public string PlatformSettingsFile => Path.Combine(DatabaseDirectory, "platform-settings.json");
+
+    /// <summary>
     /// 「Platform 任务流水账」文件（生态接入：断线恢复用）。
     ///
     /// ⚠️ 和 <see cref="JobCheckpointFile"/> 一样放在 Database 目录：

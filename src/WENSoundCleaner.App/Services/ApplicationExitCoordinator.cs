@@ -26,9 +26,19 @@ namespace WENSoundCleaner.App.Services;
 /// </summary>
 public sealed class ApplicationExitCoordinator
 {
+    /// <summary>
+    /// 等 Platform 网关收摊的上限。
+    ///
+    /// ⚠️ 有界是刻意的：正常情况它几十毫秒就结束了（取消 → 关连接 → 等两个循环退出）；
+    ///    万一它卡住，用户点「退出软件」也不该被无限期挂住。
+    ///    超时后照常结束进程 —— 最坏结果只是「这次关闭不够干净」，而不是「退不出去」。
+    /// </summary>
+    private static readonly TimeSpan PlatformShutdownTimeout = TimeSpan.FromSeconds(5);
+
     private readonly ITrayPresenter? _tray;
     private readonly IDisposable? _viewModel;
     private readonly Action _shutdown;
+    private readonly IAsyncDisposable? _platform;
 
     private bool _exited;
 
@@ -38,13 +48,25 @@ public sealed class ApplicationExitCoordinator
     /// 取消之后进度快照会保持在「running + 已经处理到多少」，那正是下次启动要用的现场。
     /// </param>
     /// <param name="shutdown">真正结束进程的动作（生产环境是 <c>Application.Shutdown</c>）。</param>
-    public ApplicationExitCoordinator(ITrayPresenter? tray, IDisposable? viewModel, Action shutdown)
+    /// <param name="platform">
+    /// Platform 接入网关（可选）。未接入时传 null。
+    ///
+    /// ⚠️ 它必须是 <see cref="IAsyncDisposable"/> 而**不是** <see cref="IDisposable"/>：
+    ///    网关关闭时要「先停接单循环、再等事件发布循环退出、最后关连接」，
+    ///    这几步都要等待（异步）。用同步 Dispose 会把「等」变成「不等」，留下半截状态。
+    /// </param>
+    public ApplicationExitCoordinator(
+        ITrayPresenter? tray,
+        IDisposable? viewModel,
+        Action shutdown,
+        IAsyncDisposable? platform = null)
     {
         ArgumentNullException.ThrowIfNull(shutdown);
 
         _tray = tray;
         _viewModel = viewModel;
         _shutdown = shutdown;
+        _platform = platform;
     }
 
     /// <summary>退出流程已经跑过了。</summary>
@@ -81,6 +103,25 @@ public sealed class ApplicationExitCoordinator
         // （每 100 个文件 或 每 3 秒），而且落盘用的是「先写临时文件再原子替换」，
         // 进程随时被杀，磁盘上留下的也一定是一份完整的快照。
         _viewModel?.Dispose();
+
+        // ---------- 2.5 断开 Platform 接入 ----------
+        // ⚠️ 必须在【结束进程之前】做，而且要【有界等待】。
+        //    网关关闭时会：停接单循环 → 等事件发布循环退出 → 关掉连接。
+        //    不等它的话，进程可能在「正在写管道 / 正在执行一个 Platform 任务」的
+        //    半截状态里消失。
+        //    但也【绝不能】无限等 —— 见 PlatformShutdownTimeout 的说明。
+        //    超时 / 异常一律忽略：退出这件事不能被「关不干净」拦住。
+        if (_platform is not null)
+        {
+            try
+            {
+                _platform.DisposeAsync().AsTask().Wait(PlatformShutdownTimeout);
+            }
+            catch (Exception)
+            {
+                // 忽略：见上。
+            }
+        }
 
         // ---------- 3. 最后结束进程 ----------
         _shutdown();

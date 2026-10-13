@@ -201,8 +201,11 @@ public partial class App : System.Windows.Application
 
     private void StartApplication()
     {
-        _services = AppServices.CreateDefault();
-        _viewModel = new MainViewModel(_services);
+        // 用局部变量持有组合根：这样下面几处使用都不必再判空，
+        // 也避免「字段在两次使用之间可能被改掉」的可空性告警。
+        var services = AppServices.CreateDefault();
+        _services = services;
+        _viewModel = new MainViewModel(services);
 
         _window = new MainWindow(_viewModel);
 
@@ -223,7 +226,10 @@ public partial class App : System.Windows.Application
 
         // 退出流程的编排单独一个类：它有三个依赖、一个有讲究的顺序、而且必须幂等，
         // 这些都能被测试直接断言。放在这里的话，测试就得连真实数据目录一起碰。
-        _exit = new ApplicationExitCoordinator(_tray, _viewModel, Shutdown);
+        //
+        // ⚠️ 第 4 个参数是 Platform 网关（未接入时为 null）：退出时必须把它也收掉，
+        //    否则接单循环 / 事件发布循环会在进程消失时被硬切断。
+        _exit = new ApplicationExitCoordinator(_tray, _viewModel, Shutdown, services.Platform);
 
         // 「托盘菜单点了什么」到「窗口该怎么样」的接线也单独一个类，理由同上。
         _trayWindow = new TrayWindowCoordinator(
@@ -251,6 +257,58 @@ public partial class App : System.Windows.Application
         // ⚠️ 它只【看】库根的顶层条目名、只【报】变化 ——
         //    绝不自动扫描，绝不碰任何文件。要不要处理由用户决定。
         StartLibraryChangeCheck();
+
+        // Stage 6-A：用户启用接入时才【尝试连接一次】Platform，且绝不阻塞启动。
+        // ⚠️ 放在最后：本地启动的所有事情都已经就绪，接入只是锦上添花。
+        StartPlatformConnection();
+    }
+
+    /// <summary>
+    /// 尝试接入 WEN Audio Platform（Stage 6-A，解决 R1「接入层运行时不可达」）。
+    ///
+    /// ============================================================
+    /// 【它为什么必须是「非阻塞的一次性尽力而为」】
+    /// ============================================================
+    /// 施工单产品硬约束：
+    ///   · ③ 用户未明确启用 Platform 时，不得连接真实 Host；
+    ///   · ④ Platform 离线 / 连接失败 / 版本不兼容，不得阻塞 Cleaner 本地功能；
+    ///   · ⑤ 不得高频无限重试。
+    ///
+    /// 所以本方法只做一件事：**如果**用户启用了接入
+    /// （<see cref="AppServices.Platform"/> 不为 null），就在后台线程上尝试**连接一次**。
+    ///
+    ///   · 不在界面线程上跑 —— 连接要等最多 3 秒超时，放界面上就是「启动卡三秒」；
+    ///   · 不 await、不关心结果 —— 连不上就是连不上，本地功能一切照常；
+    ///   · 只连一次，这里**没有**重试循环 ——
+    ///     断线重连是 Stage 6-D 的事，而且重连必须带退避，绝不能是忙循环。
+    ///
+    /// ⚠️ 未启用时 <c>_services.Platform</c> 就是 null，本方法立刻返回 ——
+    ///    一个 SDK 对象都不会建、一条管道都不会碰，单机行为与 V1.0.0 完全一致。
+    /// </summary>
+    private void StartPlatformConnection()
+    {
+        var platform = _services?.Platform;
+
+        if (platform is null)
+        {
+            // 未启用接入 —— 这是【正常路径】，不是错误。
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                // TryConnectAsync 的契约是「绝不抛」；这里再兜一层，是因为它内部
+                // 还要启动事件订阅与接单循环 —— 任何漏网的异常都不能以
+                // 「未处理异常」的形式结束进程。
+                await platform.TryConnectAsync().ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // 接入失败只影响「能不能收 Platform 派的任务」，不影响本地任何功能。
+            }
+        });
     }
 
     /// <summary>
