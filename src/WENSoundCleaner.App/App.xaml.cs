@@ -264,26 +264,31 @@ public partial class App : System.Windows.Application
     }
 
     /// <summary>
-    /// 尝试接入 WEN Audio Platform（Stage 6-A，解决 R1「接入层运行时不可达」）。
+    /// 启动 WEN Audio Platform 的接入监督循环（Stage 6-A 接线 / Stage 6-D 补重连）。
     ///
     /// ============================================================
-    /// 【它为什么必须是「非阻塞的一次性尽力而为」】
+    /// 【它为什么必须是「非阻塞的后台监督」】
     /// ============================================================
     /// 施工单产品硬约束：
     ///   · ③ 用户未明确启用 Platform 时，不得连接真实 Host；
     ///   · ④ Platform 离线 / 连接失败 / 版本不兼容，不得阻塞 Cleaner 本地功能；
     ///   · ⑤ 不得高频无限重试。
     ///
-    /// 所以本方法只做一件事：**如果**用户启用了接入
-    /// （<see cref="AppServices.Platform"/> 不为 null），就在后台线程上尝试**连接一次**。
+    /// Stage 6-A 在这里只做了「连接一次」。R3 就是那一次之后的后果：
+    /// 启动那一刻 Platform 没开（用户还没启动它、Host 正在重启、管道还没建好），
+    /// 这个进程就**再也不会尝试**了，掉线之后同样不会自己回来 ——
+    /// 用户唯一的办法是重启 Cleaner。
     ///
-    ///   · 不在界面线程上跑 —— 连接要等最多 3 秒超时，放界面上就是「启动卡三秒」；
-    ///   · 不 await、不关心结果 —— 连不上就是连不上，本地功能一切照常；
-    ///   · 只连一次，这里**没有**重试循环 ——
-    ///     断线重连是 Stage 6-D 的事，而且重连必须带退避，绝不能是忙循环。
+    /// 现在改成交给 <c>PlatformGateway.StartConnectSupervisor()</c>：
+    ///   · 它在**自己的后台线程**上跑，界面线程一微秒都不会等；
+    ///   · 接不上就按 2 的幂退避重试（<c>ReconnectBackoffMs</c> 起、封顶
+    ///     <c>ReconnectBackoffMaxMs</c>），**不是忙循环**；
+    ///   · 已经连着的时候只做低频健康检查，掉线了自动接回来；
+    ///   · 任何失败只记日志，Cleaner 本地功能一切照常。
     ///
     /// ⚠️ 未启用时 <c>_services.Platform</c> 就是 null，本方法立刻返回 ——
-    ///    一个 SDK 对象都不会建、一条管道都不会碰，单机行为与 V1.0.0 完全一致。
+    ///    一个 SDK 对象都不会建、一条管道都不会碰、一个后台任务都不会起，
+    ///    单机行为与 V1.0.0 完全一致。
     /// </summary>
     private void StartPlatformConnection()
     {
@@ -295,20 +300,16 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        _ = Task.Run(async () =>
+        try
         {
-            try
-            {
-                // TryConnectAsync 的契约是「绝不抛」；这里再兜一层，是因为它内部
-                // 还要启动事件订阅与接单循环 —— 任何漏网的异常都不能以
-                // 「未处理异常」的形式结束进程。
-                await platform.TryConnectAsync().ConfigureAwait(false);
-            }
-            catch (Exception)
-            {
-                // 接入失败只影响「能不能收 Platform 派的任务」，不影响本地任何功能。
-            }
-        });
+            // ⚠️ StartConnectSupervisor 自己只做「起一个后台任务」，不 await 任何网络调用。
+            platform.StartConnectSupervisor();
+        }
+        catch (Exception)
+        {
+            // 接入失败只影响「能不能收 Platform 派的任务」，不影响本地任何功能。
+            // 连「起监督循环」这一步都不该让启动失败。
+        }
     }
 
     /// <summary>

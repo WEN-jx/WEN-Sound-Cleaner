@@ -44,8 +44,21 @@ public interface IPlatformGateway : IPlatformEventSink, IPlatformTaskCenter, IAs
     /// 尝试连接并注册。
     ///
     /// ⚠️ 失败返回 false，**不抛**。这是调用方唯一需要处理的返回值。
+    ///
+    /// ⚠️ 它是**单次尝试**。生产启动路径【不应该】直接调它 ——
+    ///    应该调 <see cref="StartConnectSupervisor"/>，否则「启动那一刻接不上」
+    ///    会变成「这个进程再也不接了」（R3）。
     /// </summary>
     Task<bool> TryConnectAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// 启动连接监督循环：接不上就按指数退避重试，掉线了自动接回来（R3）。
+    ///
+    /// ⚠️ 非阻塞：它只在自己的后台线程上跑，界面线程一微秒都不等。
+    ///    未启用接入时返回 false 并且**一个后台任务都不起**。
+    /// </summary>
+    /// <returns>true = 这一次真的启动了监督循环；false = 未启用 / 已在运行 / 已释放。</returns>
+    bool StartConnectSupervisor();
 
     /// <summary>主动断开（进程退出时调用）。同样不抛。</summary>
     Task DisconnectAsync();

@@ -177,6 +177,66 @@ public sealed class FakeTaskChannel : IPlatformTaskChannel
     /// </summary>
     public bool FailStatusUpdates { get; set; }
 
+    /// <summary>
+    /// 接单时的行为，用来模拟「请求发出去了但响应丢了」这一类真实网络故障（R6）。
+    /// </summary>
+    public AcceptBehavior AcceptMode { get; set; } = AcceptBehavior.Normal;
+
+    /// <summary>
+    /// 所有状态推进的记录：(taskId, 从, 到)。
+    ///
+    /// ⭐ 它是「状态机有没有按协议推进」的唯一直接证据 ——
+    ///    只断言终态是不够的：<c>Accepted → Failed</c> 和
+    ///    <c>Accepted → Running → Failed</c> 的终态完全一样，但前者在真实
+    ///    Platform 上会被拒绝（TaskStateIllegal），任务会永远卡住。
+    /// </summary>
+    public IReadOnlyList<StatusTransition> StatusTransitions => [.. _transitions];
+
+    /// <summary>某个任务经历过的状态序列（含起点）。</summary>
+    public IReadOnlyList<TaskStatus> StatusPathOf(string taskId)
+    {
+        var path = new List<TaskStatus>();
+
+        foreach (var transition in _transitions)
+        {
+            if (!string.Equals(transition.TaskId, taskId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (path.Count == 0)
+            {
+                path.Add(transition.From);
+            }
+
+            path.Add(transition.To);
+        }
+
+        return path;
+    }
+
+    /// <summary>
+    /// 按 **Platform 自己的状态机**推进状态。
+    ///
+    /// ⚠️ 这一道校验是刻意加上的：替身如果比真实 Platform 宽松，
+    ///    那么「循环推进了非法转换」这件事在测试里【永远看不出来】，
+    ///    而它在真实环境里的表现是「任务永久卡在 Accepted」——
+    ///    一个既不会报错、也不会自己恢复的死局。
+    /// </summary>
+    private void Transition(string taskId, TaskStatus to)
+    {
+        var task = _tasks[taskId];
+
+        if (!TaskStateMachine.CanTransition(task.Status, to))
+        {
+            throw new InvalidOperationException(
+                $"非法状态转换：{task.Status} → {to}（taskId={taskId}）。");
+        }
+
+        _transitions.Add(new StatusTransition(taskId, task.Status, to));
+        _tasks[taskId] = task with { Status = to };
+    }
+
     /// <summary>把某个任务标记成「已经被别人接手」，用于测试断线恢复。</summary>
     public void SetStatus(string taskId, TaskStatus status)
     {
@@ -202,8 +262,22 @@ public sealed class FakeTaskChannel : IPlatformTaskChannel
     {
         _calls.Add(new RecordedCall(nameof(AcceptTaskAsync), taskId, null));
 
-        var task = _tasks[taskId];
-        _tasks[taskId] = task with { Status = TaskStatus.Accepted };
+        if (AcceptMode == AcceptBehavior.FailBeforeAccepting)
+        {
+            // 请求根本没到 Platform —— 任务还是可接手状态。
+            throw new InvalidOperationException("模拟接单请求失败（Platform 尚未接单）。");
+        }
+
+        Transition(taskId, TaskStatus.Accepted);
+
+        if (AcceptMode == AcceptBehavior.FailAfterAccepting)
+        {
+            // ⭐ 最阴险的一种：Platform 那边【已经接单了】，但响应在网络上丢了。
+            //    客户端看到的是一次异常，而任务其实已经不是可接手状态 ——
+            //    ListPendingTasks 从此再也看不到它。
+            throw new InvalidOperationException("模拟接单响应丢失（Platform 其实已经接单）。");
+        }
+
         return Task.FromResult(_tasks[taskId]);
     }
 
@@ -217,16 +291,8 @@ public sealed class FakeTaskChannel : IPlatformTaskChannel
             throw new InvalidOperationException("模拟 Platform 暂时不可用。");
         }
 
-        var task = _tasks[taskId];
-
-        // 用 Platform 自己的状态机做校验 —— 一旦循环推进了非法转换，这里会当场失败。
-        if (!TaskStateMachine.CanTransition(task.Status, status))
-        {
-            throw new InvalidOperationException(
-                $"非法状态转换：{task.Status} → {status}（taskId={taskId}）。");
-        }
-
-        _tasks[taskId] = task with { Status = status, WaitingReason = waitingReason };
+        Transition(taskId, status);
+        _tasks[taskId] = _tasks[taskId] with { WaitingReason = waitingReason };
         return Task.FromResult(_tasks[taskId]);
     }
 
@@ -254,8 +320,8 @@ public sealed class FakeTaskChannel : IPlatformTaskChannel
     {
         _calls.Add(new RecordedCall(nameof(CompleteTaskAsync), taskId, idempotencyKey));
 
-        var task = _tasks[taskId];
-        _tasks[taskId] = task with { Status = TaskStatus.Completed, Result = result };
+        Transition(taskId, TaskStatus.Completed);
+        _tasks[taskId] = _tasks[taskId] with { Result = result };
         return Task.FromResult(_tasks[taskId]);
     }
 
@@ -263,8 +329,8 @@ public sealed class FakeTaskChannel : IPlatformTaskChannel
     {
         _calls.Add(new RecordedCall(nameof(FailTaskAsync), taskId, error.Code));
 
-        var task = _tasks[taskId];
-        _tasks[taskId] = task with { Status = TaskStatus.Failed, Error = error };
+        Transition(taskId, TaskStatus.Failed);
+        _tasks[taskId] = _tasks[taskId] with { Error = error };
         return Task.FromResult(_tasks[taskId]);
     }
 
@@ -274,7 +340,28 @@ public sealed class FakeTaskChannel : IPlatformTaskChannel
         return Task.FromResult(Get(taskId));
     }
 
+    private readonly List<StatusTransition> _transitions = [];
+
     private sealed record RecordedCall(string Name, string? TaskId, string? IdempotencyKey);
+}
+
+/// <summary>一次状态推进。</summary>
+/// <param name="TaskId">任务 ID。</param>
+/// <param name="From">推进前状态。</param>
+/// <param name="To">推进后状态。</param>
+public sealed record StatusTransition(string TaskId, TaskStatus From, TaskStatus To);
+
+/// <summary>接单行为（模拟不同的网络故障形态）。</summary>
+public enum AcceptBehavior
+{
+    /// <summary>正常接单。</summary>
+    Normal,
+
+    /// <summary>请求失败，Platform 没有接单（任务仍可接手）。</summary>
+    FailBeforeAccepting,
+
+    /// <summary>Platform 已经接单，但响应丢失。</summary>
+    FailAfterAccepting,
 }
 
 /// <summary>

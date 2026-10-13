@@ -31,7 +31,7 @@ namespace WENSoundCleaner.Core.Platform.Tasks;
 /// 【幂等：同一条任务重放不会做第二次】
 /// ============================================================
 /// 三层：
-///   1. 同一进程内：<see cref="_running"/> 保证一个 taskId 同时只被处理一次；
+///   1. 同一进程内：<see cref="_inFlight"/> 保证一个 taskId 同时只被处理一次；
 ///   2. 跨进程重启：<see cref="_journal"/> 记下「正在做」，重启时走恢复而不是重做；
 ///   3. 对 Platform：<c>CompleteTask</c> 带一个**确定性**幂等键
 ///      （<c>wen.sound-cleaner:{taskId}</c>），重放返回首次结果、不重复产生事件。
@@ -56,7 +56,30 @@ public sealed class PlatformTaskLoop : IAsyncDisposable
 
     private readonly CancellationTokenSource _shutdown = new();
     private readonly SemaphoreSlim _wakeSignal = new(0);
-    private readonly ConcurrentDictionary<string, byte> _running = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// 正在处理的任务：taskId → 「这一轮处理彻底结束」的信号。
+    ///
+    /// ⭐ 它同时承担两件事：
+    ///   1. **互斥** —— 同一个 taskId 同时只被处理一次
+    ///      （轮询与事件通道同时送来同一条任务、用户在界面上连点两下「批准」）；
+    ///   2. **交接** —— 用户点「批准」时，轮询循环可能正好还在收尾同一条任务：
+    ///      它已经把任务推进到 <c>WaitingForUser</c>、也已经写进了待授权清单，
+    ///      但还没走到 <c>finally</c>。这时 <see cref="ApproveAsync"/> 必须**等这个信号**。
+    ///
+    /// ⚠️ 少了第 2 条就有一个**静默的数据丢失**：界面说「已批准」，文件一动没动，
+    ///    而清单条目已经被移走 ⇒ 这条任务在 Platform 上永远停在 WaitingForUser，
+    ///    本地也再没有任何人知道它存在。这正是 R2 换了个样子回来。
+    /// </summary>
+    private readonly ConcurrentDictionary<string, TaskCompletionSource> _inFlight =
+        new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// 「等当前这一轮处理结束」的上限。正常情况（交接场景）是亚毫秒级；
+    /// 设一个上限只是为了不让界面在异常情况下无限等待。
+    /// </summary>
+    private static readonly TimeSpan HandoverWait = TimeSpan.FromSeconds(3);
+
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _taskCancellations =
         new(StringComparer.Ordinal);
 
@@ -288,13 +311,33 @@ public sealed class PlatformTaskLoop : IAsyncDisposable
         // ⚠️ 同一个 taskId 同时只处理一次。这一条同时挡住两种重复：
         //    · 轮询与事件通道同时送来同一条任务；
         //    · 用户在界面上连点两下「批准」。
-        if (!_running.TryAdd(task.TaskId, 0))
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        if (!_inFlight.TryAdd(task.TaskId, completion))
         {
             return null;
         }
 
         using var taskCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _taskCancellations[task.TaskId] = taskCts;
+
+        // ============================================================
+        // ⭐⭐ R6：账本必须在【接单之前】写。
+        // ============================================================
+        // 原先是在「接单成功之后、推进 Running 之前」才写。中间那半秒里进程被杀，
+        // 就会出现一个**谁也不知道的死局**：
+        //   · Platform 上任务已经是 Accepted；
+        //   · ListPendingTasks 只返回 Created / Pending ⇒ 重启后再也看不到它；
+        //   · 本地账本里又没有它 ⇒ 断线恢复也覆盖不到。
+        // 任务于是永远卡在 Accepted 上，没有任何人能再处理它。
+        //
+        // 提前到接单之前写就没有这个缝：无论死在哪一步，账本里都有它，
+        // 重启时的恢复扫描至少能把它标成 Recoverable（**不重跑**）。
+        var journalled = _journal.Begin(task.TaskId, task.Type);
+        if (!journalled)
+        {
+            _log.Warn($"未能把任务写入本地账本（taskId={task.TaskId}）—— 断线恢复将无法覆盖它。");
+        }
 
         try
         {
@@ -304,16 +347,16 @@ public sealed class PlatformTaskLoop : IAsyncDisposable
                 return null;
             }
 
-            // ---------- 1. 接单 ----------
-            if (!alreadyAccepted)
+            // ---------- 1. 接单（幂等，见 TryAcceptAsync） ----------
+            if (!alreadyAccepted && !await TryAcceptAsync(task, taskCts.Token).ConfigureAwait(false))
             {
-                await _channel.AcceptTaskAsync(task.TaskId, taskCts.Token).ConfigureAwait(false);
+                return null;
             }
 
             // ---------- 2. 有没有对应处理器 ----------
             if (!_handlers.TryGetValue(task.Type, out var handler))
             {
-                await FailAsync(task.TaskId, "TASK_TYPE_UNSUPPORTED",
+                await FailSafelyAsync(task.TaskId, "TASK_TYPE_UNSUPPORTED",
                     $"WEN Sound Cleaner 不支持执行 {task.Type} 类型的任务。",
                     taskCts.Token).ConfigureAwait(false);
                 return null;
@@ -348,109 +391,11 @@ public sealed class PlatformTaskLoop : IAsyncDisposable
         {
             _log.Warn($"任务处理失败：taskId={task.TaskId}。", ex);
 
-            try
-            {
-                await FailAsync(task.TaskId, "TASK_PROCESSING_FAILED", ex.Message, CancellationToken.None)
-                    .ConfigureAwait(false);
-            }
-            catch (Exception inner)
-            {
-                _log.Warn($"上报任务失败时又出错：taskId={task.TaskId}。", inner);
-            }
+            // ⚠️ 走 FailSafelyAsync 而不是直接 FailTask：它保证只用【合法】转换。
+            await FailSafelyAsync(task.TaskId, "TASK_PROCESSING_FAILED", ex.Message, CancellationToken.None)
+                .ConfigureAwait(false);
 
             return null;
-        }
-        finally
-        {
-            _taskCancellations.TryRemove(task.TaskId, out _);
-            _cancelRequested.TryRemove(task.TaskId, out _);
-            _running.TryRemove(task.TaskId, out _);
-        }
-    }
-
-    /// <summary>
-    /// 执行一个【已经接单】的任务：落账 → Running → 登记操作 → 执行 → 收尾 → 完成。
-    ///
-    /// ⚠️ 调用方必须已经持有 <see cref="_running"/> 里的那个 taskId。
-    ///
-    /// ⭐ 轮询路径与「用户批准」路径**共用这一段** ——
-    ///    这是「只有一条执行路径」这条要求的落点：
-    ///    批准不可能绕开落账、操作登记、幂等键这些保护。
-    /// </summary>
-    private async Task<PlatformTaskExecution> ExecuteAcceptedTaskAsync(
-        TaskRecord task, IPlatformTaskHandler handler, CancellationToken ct)
-    {
-        var batchId = $"plat-{task.TaskId}";
-
-        // ---------- 落账 ----------
-        // ⚠️ 必须在【动手之前】写：进程恰好在这半秒里被杀，这笔账就不存在。
-        var journalled = _journal.Begin(task.TaskId, task.Type);
-        if (!journalled)
-        {
-            _log.Warn($"未能把任务写入本地账本（taskId={task.TaskId}）—— 断线恢复将无法覆盖它。");
-        }
-
-        try
-        {
-            // ---------- 推进 Running ----------
-            // ⭐ WaitingForUser → Running 是【合法】转换（TasksModel.cs:107），
-            //    所以「用户批准」这条路径不需要任何 Platform 协议扩展。
-            await _channel.UpdateTaskStatusAsync(
-                task.TaskId, TaskStatus.Running, waitingReason: null, ct).ConfigureAwait(false);
-
-            // ---------- 登记操作 ----------
-            var operationType = MapOperationType(task.Type);
-            var operationId = await _channel.ReportOperationStartedAsync(
-                operationType, task.InputAssets, task.TaskId, batchId, ct).ConfigureAwait(false);
-
-            // ---------- 执行 ----------
-            var targets = ResolveTargets(task.InputAssets);
-            var context = new PlatformTaskContext(task, targets, batchId, _log);
-
-            PlatformTaskExecution execution;
-            try
-            {
-                execution = await handler.ExecuteAsync(context, ct).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                _log.Warn($"任务执行抛出异常：taskId={task.TaskId}。", ex);
-                execution = PlatformTaskExecution.Failed("TASK_EXECUTION_THREW", ex.Message);
-            }
-
-            // ---------- 结束操作 ----------
-            var operationStatus = execution.FailureCount == 0
-                ? OperationStatus.Completed
-                : OperationStatus.Failed;
-
-            try
-            {
-                await _channel.CompleteOperationAsync(
-                    operationId,
-                    operationStatus,
-                    BuildOperationDetails(execution),
-                    ct).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                // 操作收尾失败不该把已经做完的事说成没做 —— 记日志，继续报任务结果。
-                _log.Warn($"结束操作失败：taskId={task.TaskId}，operationId={operationId}。", ex);
-            }
-
-            // ---------- 完成任务（幂等键） ----------
-            var result = BuildTaskResult(execution, operationId);
-            await _channel.CompleteTaskAsync(
-                task.TaskId, result, IdempotencyKey(task.TaskId), ct).ConfigureAwait(false);
-
-            _log.Info(
-                $"任务完成：taskId={task.TaskId}，成功 {execution.SuccessCount} / "
-                + $"失败 {execution.FailureCount} / 跳过 {execution.SkippedCount}。");
-
-            return execution;
         }
         finally
         {
@@ -458,6 +403,269 @@ public sealed class PlatformTaskLoop : IAsyncDisposable
             {
                 _journal.Finish(task.TaskId);
             }
+
+            _taskCancellations.TryRemove(task.TaskId, out _);
+            _cancelRequested.TryRemove(task.TaskId, out _);
+
+            // 放开互斥，并唤醒可能在等这次交接的「批准 / 拒绝」。
+            // ⚠️ TrySetResult 必须在【移出字典之后】—— 否则等待方醒来时
+            //    还能看到自己那条已经作废的信号。
+            if (_inFlight.TryRemove(task.TaskId, out var mine))
+            {
+                mine.TrySetResult();
+            }
+        }
+    }
+
+    /// <summary>
+    /// 接单，并且对「响应丢失」这一类故障保持幂等（R6）。
+    ///
+    /// ============================================================
+    /// 【为什么不能把接单失败一律当成失败】
+    /// ============================================================
+    /// 接单是一次网络往返，失败有三种完全不同的形态：
+    ///   1. **请求没到** —— 任务还是 Created / Pending，下次轮询还能看到它，重试即可；
+    ///   2. **Platform 接了，但响应丢了** —— 任务已经是 Accepted，
+    ///      <c>ListPendingTasks</c> **再也看不到它**。这时若当成失败，
+    ///      它就永远卡在 Accepted 上，谁也不知道；
+    ///   3. 任务已经被别人/被取消 —— 已经是终态，什么都不该做。
+    ///
+    /// 区分它们的唯一办法是**重新读一次任务**。本方法就是做这件事。
+    /// </summary>
+    /// <returns>true = 可以继续按「已经接单」往下走；false = 这次跳过（留给下一次轮询 / 别的机制）。</returns>
+    private async Task<bool> TryAcceptAsync(TaskRecord task, CancellationToken ct)
+    {
+        try
+        {
+            await _channel.AcceptTaskAsync(task.TaskId, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            var current = await TryGetTaskAsync(task.TaskId, ct).ConfigureAwait(false);
+
+            if (current is null)
+            {
+                // 读都读不回来 ⇒ 现在判断不了任何事，留给下一次轮询重试。
+                // 任务还是可接手状态（否则它也不会出现在这次轮询里）。
+                _log.Warn($"接单失败且读不回任务，留待下次轮询重试：taskId={task.TaskId}。", ex);
+                return false;
+            }
+
+            if (current.Status == TaskStatus.Accepted)
+            {
+                _log.Info(
+                    $"接单响应丢失，但 Platform 上这条任务已经是 Accepted，按已接单继续："
+                    + $"taskId={task.TaskId}。");
+                return true;
+            }
+
+            if (TaskStateMachine.IsTerminal(current.Status))
+            {
+                _log.Info($"接单失败，但任务已经是终态「{current.Status}」，跳过：taskId={task.TaskId}。");
+                return false;
+            }
+
+            if (current.Status == TaskStatus.Running)
+            {
+                // ⚠️ 绝不在 Running 上重跑：上一次执行可能已经动过一部分文件。
+                //    真正该做这件事的是断线恢复（它会把它标成 Recoverable，不重跑）。
+                _log.Warn(
+                    $"接单失败，但任务在 Platform 上已经是 Running —— 不重跑，交给断线恢复："
+                    + $"taskId={task.TaskId}。");
+                return false;
+            }
+
+            _log.Warn($"接单失败，任务仍是「{current.Status}」，留待下次轮询重试：taskId={task.TaskId}。", ex);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 等「这条任务当前这一轮处理」彻底结束（最多 <see cref="HandoverWait"/>）。
+    ///
+    /// ============================================================
+    /// 【为什么批准 / 拒绝之前必须等】
+    /// ============================================================
+    /// 轮询循环把一条破坏性任务推进到 <c>WaitingForUser</c> 的顺序是：
+    ///     ① 回写 Platform 状态；② 写本地待授权清单；③ 记日志；④ finally 放开互斥。
+    /// 用户完全可能在 ② 之后、④ 之前点下「批准」（界面一看到清单有条目就能点）。
+    /// 若此时不等，<c>RunTaskAsync</c> 会因为互斥被占而**直接返回 null** ——
+    /// 结果是「批准成功」这句话说了，文件却一动没动，而且清单条目已经被移走。
+    ///
+    /// ⚠️ 用信号量 / <see cref="TaskCompletionSource"/> 而不是 <c>Thread.Sleep</c>：
+    ///    这里等的是一个**状态**（那一轮处理结束），不是一个固定时长。
+    /// </summary>
+    private async Task WaitForHandoverAsync(string taskId, CancellationToken ct)
+    {
+        if (!_inFlight.TryGetValue(taskId, out var inFlight))
+        {
+            return;
+        }
+
+        try
+        {
+            await inFlight.Task.WaitAsync(HandoverWait, ct).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // 超时 / 已取消：交给调用方「重新从 Platform 读一次状态」去判断，绝不在这里猜。
+        }
+    }
+
+    /// <summary>读任务；失败返回 null（绝不抛）。</summary>
+    private async Task<TaskRecord?> TryGetTaskAsync(string taskId, CancellationToken ct)
+    {
+        try
+        {
+            return await _channel.GetTaskAsync(taskId, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"读取任务失败：taskId={taskId}。", ex);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 执行一个【已经接单】的任务：推进 Running → 登记操作 → 执行 → 收尾 → 完成。
+    ///
+    /// ⚠️ 调用方必须已经持有 <see cref="_inFlight"/> 里的那个 taskId，
+    ///    并且已经把它写进了账本（<see cref="RunTaskAsync"/> 负责，且必须在接单之前）。
+    ///
+    /// ⭐ 轮询路径与「用户批准」路径**共用这一段** ——
+    ///    这是「只有一条执行路径」这条要求的落点：
+    ///    批准不可能绕开落账、操作登记、幂等键这些保护。
+    ///
+    /// ⭐⭐ R5：本方法【只】从 Running 出发去 Completed。
+    ///    绝不出现 WaitingForUser → Completed 这种跳跃 —— 它在 Platform 上
+    ///    是非法转换（TasksModel.cs:107 里 WaitingForUser 只允许去 Running /
+    ///    Cancelled / Failed），会被 TaskStateIllegal 直接拒绝。
+    /// </summary>
+    private async Task<PlatformTaskExecution> ExecuteAcceptedTaskAsync(
+        TaskRecord task, IPlatformTaskHandler handler, CancellationToken ct)
+    {
+        var batchId = $"plat-{task.TaskId}";
+
+        // ---------- 推进 Running ----------
+        // ⭐ WaitingForUser → Running 是【合法】转换（TasksModel.cs:107），
+        //    所以「用户批准」这条路径不需要任何 Platform 协议扩展。
+        //    Accepted → Running 同样合法。
+        //
+        // ⚠️ 这一步失败就【绝不能】再往下走：后面 CompleteTask 要求从 Running 出发，
+        //    而任务此刻可能还停在 WaitingForUser —— 那会得到一次非法转换。
+        await _channel.UpdateTaskStatusAsync(
+            task.TaskId, TaskStatus.Running, waitingReason: null, ct).ConfigureAwait(false);
+
+        // ---------- 登记操作 ----------
+        var operationType = MapOperationType(task.Type);
+        var operationId = await _channel.ReportOperationStartedAsync(
+            operationType, task.InputAssets, task.TaskId, batchId, ct).ConfigureAwait(false);
+
+        // ---------- 执行 ----------
+        var targets = ResolveTargets(task.InputAssets);
+        var context = new PlatformTaskContext(task, targets, batchId, _log);
+
+        PlatformTaskExecution execution;
+        try
+        {
+            execution = await handler.ExecuteAsync(context, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"任务执行抛出异常：taskId={task.TaskId}。", ex);
+            execution = PlatformTaskExecution.Failed("TASK_EXECUTION_THREW", ex.Message);
+        }
+
+        // ---------- 结束操作 ----------
+        var operationStatus = execution.FailureCount == 0
+            ? OperationStatus.Completed
+            : OperationStatus.Failed;
+
+        try
+        {
+            await _channel.CompleteOperationAsync(
+                operationId,
+                operationStatus,
+                BuildOperationDetails(execution),
+                ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // 操作收尾失败不该把已经做完的事说成没做 —— 记日志，继续报任务结果。
+            _log.Warn($"结束操作失败：taskId={task.TaskId}，operationId={operationId}。", ex);
+        }
+
+        // ---------- 完成任务（幂等键） ----------
+        var result = BuildTaskResult(execution, operationId);
+        await _channel.CompleteTaskAsync(
+            task.TaskId, result, IdempotencyKey(task.TaskId), ct).ConfigureAwait(false);
+
+        _log.Info(
+            $"任务完成：taskId={task.TaskId}，成功 {execution.SuccessCount} / "
+            + $"失败 {execution.FailureCount} / 跳过 {execution.SkippedCount}。");
+
+        return execution;
+    }
+
+    /// <summary>
+    /// 尽力把一个任务推进到 <c>Failed</c>，而且**只用合法转换**（R5）。
+    ///
+    /// ============================================================
+    /// 【为什么不能直接 FailTask】
+    /// ============================================================
+    /// <c>Accepted → Failed</c> 在 Platform 的状态机里是**非法**的
+    /// （TasksModel.cs:105：Accepted 只允许去 Running / WaitingForUser / Cancelled）。
+    /// 直接 <c>FailTask</c> 会被 <c>TaskStateIllegal</c> 拒绝，然后：
+    ///   · 任务留在 Accepted；
+    ///   · <c>ListPendingTasks</c> 只看 Created / Pending ⇒ 它从此消失；
+    ///   · 本地账本那一轮也已经销账 ⇒ 断线恢复也找不到它。
+    /// 结果是**永久卡死**，而且全程不报错。
+    ///
+    /// 所以这里统一先经一次 <c>Running</c>：
+    ///   · Accepted → Running      合法；
+    ///   · WaitingForUser → Running 合法；
+    ///   · Running → Running        合法（幂等重放）；
+    ///   · Interrupted / Recoverable → Running 合法。
+    /// 然后再 Fail。已经处于终态的任务则**什么都不做** —— 绝不把
+    /// 一个已经 Completed 的任务改写成 Failed。
+    /// </summary>
+    private async Task FailSafelyAsync(string taskId, string code, string message, CancellationToken ct)
+    {
+        try
+        {
+            var current = await TryGetTaskAsync(taskId, ct).ConfigureAwait(false);
+
+            if (current is not null && TaskStateMachine.IsTerminal(current.Status))
+            {
+                _log.Info($"任务已经是终态「{current.Status}」，不再上报失败：taskId={taskId}。");
+                return;
+            }
+
+            if (current is null || current.Status != TaskStatus.Running)
+            {
+                await _channel.UpdateTaskStatusAsync(
+                    taskId, TaskStatus.Running, waitingReason: null, ct).ConfigureAwait(false);
+            }
+
+            await FailAsync(taskId, code, message, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // 上报失败本身再失败也不能把循环拖垮 —— 如实记日志。
+            _log.Warn($"上报任务失败时出错（已忽略）：taskId={taskId}。", ex);
         }
     }
 
@@ -530,6 +738,10 @@ public sealed class PlatformTaskLoop : IAsyncDisposable
                 PlatformAuthorizationOutcome.NotFound, "任务 ID 为空。");
         }
 
+        // ⭐ 先等轮询循环把这条任务彻底放下 —— 否则可能拿到「清单还没写进去」
+        //    或者「互斥还被占着」的中间态，从而把一次真实点击变成一句空话。
+        await WaitForHandoverAsync(taskId, ct).ConfigureAwait(false);
+
         if (_awaiting.TryGet(taskId) is null)
         {
             return new PlatformAuthorizationDecision(
@@ -570,7 +782,7 @@ public sealed class PlatformTaskLoop : IAsyncDisposable
         }
 
         // ⭐ 先移出清单，再执行：连点两下「批准」时第二下会拿到 NotFound，
-        //    不可能执行两次（再加一层 _running 兜底）。
+        //    不可能执行两次（再加一层 _inFlight 兜底）。
         _awaiting.Remove(taskId);
         RaiseAwaitingChanged();
 
@@ -603,6 +815,10 @@ public sealed class PlatformTaskLoop : IAsyncDisposable
             return new PlatformAuthorizationDecision(
                 PlatformAuthorizationOutcome.NotFound, "任务 ID 为空。");
         }
+
+        // ⭐ 先等轮询循环把这条任务彻底放下 —— 否则可能拿到「清单还没写进去」
+        //    或者「互斥还被占着」的中间态，从而把一次真实点击变成一句空话。
+        await WaitForHandoverAsync(taskId, ct).ConfigureAwait(false);
 
         if (_awaiting.TryGet(taskId) is null)
         {

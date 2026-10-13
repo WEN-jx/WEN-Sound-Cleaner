@@ -70,9 +70,11 @@ public sealed class PlatformGateway : IPlatformGateway
 
     private PlatformClient? _client;
     private Task? _pumpTask;
+    private Task? _supervisorTask;
     private PlatformTaskLoop? _taskLoop;
     private bool _subscriptionStarted;
     private bool _disposed;
+    private int _supervisorStarted;
 
     public PlatformGateway(
         PlatformIntegrationOptions options,
@@ -180,6 +182,148 @@ public sealed class PlatformGateway : IPlatformGateway
     /// <summary>因为队列满而被丢弃的事件数（可观测性；不影响正确性）。</summary>
     public long DroppedEventCount { get; private set; }
 
+    /// <summary>
+    /// 一共尝试过几次连接（含失败的那些）。
+    ///
+    /// ⭐ 它存在的唯一理由是**可观测性**：「重连到底有没有在跑」这件事
+    ///    如果只能靠看日志，就没法被测试直接断言 —— 而「重连没跑」
+    ///    恰恰是 R3 的症状（接不上一次就永远不接了）。
+    /// </summary>
+    public int ConnectAttempts { get; private set; }
+
+    // ================================================================
+    // 断线重连（R3）
+    // ================================================================
+
+    /// <summary>
+    /// 启动「连接监督」后台循环：**接不上就退避重试，掉线了自动接回来**。
+    ///
+    /// ============================================================
+    /// 【R3 是什么】
+    /// ============================================================
+    /// Stage 6-A 之前，<c>TryConnectAsync</c> 在生产代码里**只被调用一次**：
+    /// 启动那一刻接不上（用户还没开 Platform、Host 正在重启、管道还没建好），
+    /// 这个进程就**再也不会尝试**了。用户除了重启 Cleaner 没有任何办法。
+    /// 掉线之后同样不会自己回来。
+    ///
+    /// ============================================================
+    /// 【为什么是退避而不是固定间隔】
+    /// ============================================================
+    /// 固定间隔（例如每秒一次）在「Platform 一整天都没开」的情况下会白白
+    /// 尝试几万次；而退避到 <see cref="PlatformIntegrationOptions.ReconnectBackoffMaxMs"/>
+    /// 封顶之后，最坏情况也只是每 30 秒一次 —— 足够快地恢复，
+    /// 又不会变成一台一直在敲门的机器。
+    ///
+    /// ============================================================
+    /// 【它绝不做的事】
+    /// ============================================================
+    ///   · 未启用时**一个后台任务都不起**（<see cref="PlatformIntegrationOptions.Enabled"/> = false 直接返回）；
+    ///   · 不阻塞任何本地功能 —— 它只在自己的后台线程上跑，失败只记日志；
+    ///   · 不因为重连失败而改变 Cleaner 的任何行为。
+    /// </summary>
+    /// <returns>
+    /// true = 这一次真的启动了监督循环；
+    /// false = 未启用 / 已经启动了 / 网关已释放。
+    /// </returns>
+    public bool StartConnectSupervisor()
+    {
+        if (!_options.Enabled || _disposed)
+        {
+            return false;
+        }
+
+        // 幂等：重复调用不会起第二个循环（两个循环会各自重连、互相抢客户端）。
+        if (Interlocked.Exchange(ref _supervisorStarted, 1) == 1)
+        {
+            return false;
+        }
+
+        _supervisorTask = Task.Run(() => SuperviseAsync(_shutdown.Token), CancellationToken.None);
+        return true;
+    }
+
+    /// <summary>
+    /// 退避序列的下一步：翻倍，但不超过上限，也不低于起点。
+    ///
+    /// ⚠️ 单独抽成一个**纯函数**，是为了让它能被确定性地断言 ——
+    ///    「退避有没有封顶」这件事如果只能靠计时去猜，测试必然不稳定。
+    /// </summary>
+    public static TimeSpan NextReconnectDelay(TimeSpan current, TimeSpan initial, TimeSpan max)
+    {
+        if (max < initial)
+        {
+            max = initial;
+        }
+
+        if (current < initial)
+        {
+            return initial;
+        }
+
+        var doubled = current.TotalMilliseconds * 2;
+
+        return doubled >= max.TotalMilliseconds ? max : TimeSpan.FromMilliseconds(doubled);
+    }
+
+    private async Task SuperviseAsync(CancellationToken ct)
+    {
+        var initial = TimeSpan.FromMilliseconds(Math.Max(_options.ReconnectBackoffMs, 50));
+        var max = TimeSpan.FromMilliseconds(
+            Math.Max(_options.ReconnectBackoffMaxMs, initial.TotalMilliseconds));
+
+        // 已经连着的时候不空转：隔一段时间确认一次链路还在。
+        var healthCheck = max < TimeSpan.FromSeconds(5) ? TimeSpan.FromSeconds(5) : max;
+
+        var delay = initial;
+
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                if (IsConnected)
+                {
+                    delay = initial;
+                    await Task.Delay(healthCheck, ct).ConfigureAwait(false);
+                    continue;
+                }
+
+                var connected = await TryConnectAsync(ct).ConfigureAwait(false);
+
+                if (connected)
+                {
+                    delay = initial;
+                    _log.Info("已（重新）接入 WEN Audio Platform。");
+                    continue;
+                }
+
+                _log.Info(
+                    $"暂时接不上 WEN Audio Platform（管道 {_options.PipeName}），"
+                    + $"{delay.TotalSeconds:F0} 秒后重试。Cleaner 单机功能不受影响。");
+
+                await Task.Delay(delay, ct).ConfigureAwait(false);
+                delay = NextReconnectDelay(delay, initial, max);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                // 监督循环自己绝不能死掉 —— 死了就再也没人重连了。
+                _log.Warn("接入重连循环出错，稍后继续。", ex);
+
+                try
+                {
+                    await Task.Delay(delay, ct).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    return;
+                }
+            }
+        }
+    }
+
     // ================================================================
     // 连接
     // ================================================================
@@ -195,8 +339,11 @@ public sealed class PlatformGateway : IPlatformGateway
             return false;
         }
 
+        ConnectAttempts++;
+
         await _lifecycleGate.WaitAsync(ct).ConfigureAwait(false);
         var connected = false;
+        var isReconnect = false;
         try
         {
             if (_disposed)
@@ -209,6 +356,23 @@ public sealed class PlatformGateway : IPlatformGateway
                 // 已经连上了：订阅与接单循环在【首次连接】时就已经启动过，
                 // 这里不必（也不应该）再来一次 —— 重复订阅会重复收事件。
                 return true;
+            }
+
+            // ============================================================
+            // 上一次的客户端还在、但链路已经断了 —— 先释放它。
+            // ============================================================
+            // ⚠️ 不释放的话，每次重连都会漏掉一个 PlatformClient（它自己
+            //    持有管道与后台读线程）。一天重连几百次就是几百个泄漏对象。
+            // ⚠️ 同时这也意味着「这是一次重连」：订阅和接单循环都挂在**旧**客户端上，
+            //    必须重建 —— 否则重连之后我们会拿着一个已释放的客户端去收发消息，
+            //    表现是「连上了，但再也收不到任何事件、也接不了任何任务」。
+            var stale = _client;
+            if (stale is not null)
+            {
+                _client = null;
+                isReconnect = true;
+
+                await SafeDisposeAsync(stale).ConfigureAwait(false);
             }
 
             SetState(ConnectionState.Connecting);
@@ -269,11 +433,46 @@ public sealed class PlatformGateway : IPlatformGateway
         // 而且两者都【只做锦上添花】的事 —— 失败不影响已经建立的主连接。
         if (connected)
         {
+            if (isReconnect)
+            {
+                // 旧循环拿着的是已经被释放的客户端 —— 必须换成新的。
+                await StopTaskLoopAsync().ConfigureAwait(false);
+
+                // 订阅也要重新建（旧订阅挂在旧连接上）。
+                _subscriptionStarted = false;
+            }
+
             await StartEventSubscriptionAsync(ct).ConfigureAwait(false);
             await StartTaskLoopAsync(ct).ConfigureAwait(false);
         }
 
         return connected;
+    }
+
+    /// <summary>
+    /// 停掉接单循环（重连前必须先停：它握着旧客户端）。
+    ///
+    /// ⚠️ 待授权清单**不受影响** —— 它属于 <see cref="PlatformAwaitingStore"/>，
+    ///    与客户端生命周期无关，新循环会接着用它。
+    /// </summary>
+    private async Task StopTaskLoopAsync()
+    {
+        var loop = _taskLoop;
+        _taskLoop = null;
+
+        if (loop is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await loop.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _log.Warn("重连前停止接单循环时出错（已忽略）。", ex);
+        }
     }
 
     /// <inheritdoc />
@@ -296,6 +495,12 @@ public sealed class PlatformGateway : IPlatformGateway
         {
             _lifecycleGate.Release();
         }
+
+        // 主动断开时也要把接单循环停掉并允许重新订阅 ——
+        // 否则之后的重连会拿着一份「挂在旧连接上」的循环和订阅标志，
+        // 表现是「连上了，但收不到事件、也接不了任务」。
+        await StopTaskLoopAsync().ConfigureAwait(false);
+        _subscriptionStarted = false;
     }
 
     // ================================================================
@@ -856,6 +1061,22 @@ public sealed class PlatformGateway : IPlatformGateway
             try
             {
                 await pump.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // 超时或已取消 —— 都不阻塞关闭。
+            }
+        }
+
+        // 重连监督循环同样要等它退出：它还在后台反复建连接的话，
+        // 进程会在「已经认为关完了」之后继续往外敲门。
+        // ⚠️ 它平时停在 Task.Delay 上，而 _shutdown 已经被取消，所以这里几乎立刻返回。
+        var supervisor = _supervisorTask;
+        if (supervisor is not null)
+        {
+            try
+            {
+                await supervisor.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             }
             catch (Exception)
             {
