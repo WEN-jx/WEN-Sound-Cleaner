@@ -30,12 +30,16 @@ E:\WorkBuddy Ai\SoundCleaner\.git
 | 树对象 | `d5dec8a4dadcd3b9a868a871ec1a665b3f019c3b` |
 | 文件数 | **363** |
 
-**附加提交**（报告自身入库，见 §7 遗留问题 Q3）：
+**最终提交历史**（`git log --oneline`）：
 
-| 项 | 值 |
-|----|-----|
-| 提交信息 | `docs: add Stage 6-PRE version control baseline report` |
-| 说明 | 基线提交之后单独追加，**未修改基线提交**，未伪造任何历史 |
+```
+d395547 docs: consolidate project memory (add git baseline + stage6 findings, trim narrative)
+f24773f docs: record Stage 6-PRE git baseline in project memory
+b30329e docs: add Stage 6-PRE version control baseline report
+5b4d853 chore: establish WEN Sound Cleaner version control baseline   ← ⭐ 基线提交
+```
+
+**说明**：`5b4d853` 是工单 §五.5 指定的**基线提交**，**未被 amend、未被修改**。其后 3 次提交依次为「基线报告入库」「项目记忆更新」「项目记忆压缩」——都是**基线之后**的真实改动，**不构成对历史的伪造**。基线提交之后每次修改 `.workbuddy-ai/` 内容都会产生新提交，这是把项目记忆纳入版本控制后的**正常行为**。
 
 ## 3. 当前分支
 
@@ -185,10 +189,11 @@ $ git status --porcelain
 - 提交时产生若干 `LF will be replaced by CRLF the next time Git touches it` 警告（无害）。
 - ⚠️ 潜在影响：将来若在其他平台克隆，行尾会被改写并可能产生「整文件差异」。若需要确定性，可考虑增加 `.gitattributes`（如 `* text=auto eol=crlf`）。**本阶段未实施**。
 
-### Q3 报告文件自身入库
+### Q3 报告与记忆文件自身入库
 
-- 本报告在基线提交之后生成，为使「工作区干净」这一验收项成立，**单独追加了一次提交**（`docs: add Stage 6-PRE version control baseline report`）。
+- 本报告与 `.workbuddy-ai/memory/` 的更新都在基线提交之后生成。为使「工作区干净」这一验收项成立，**各追加了一次提交**（见 §2 提交历史）。
 - **基线提交本身未被 amend、未被修改**，不存在伪造历史。
+- ⚠️ 副作用：因为 `.workbuddy-ai/memory/` 已纳入版本控制，**今后每次写项目记忆都会产生一次新提交**。这是设计后果（工单要求「`.workbuddy-ai/` 的正式记忆与报告不能整个目录忽略」），不是缺陷。
 
 ### Q4 `.workbuddy-ai/tmp/` 归属未定（沿用既有结论）
 
