@@ -12,12 +12,12 @@
 - **TFM**：`Core`/`Tests`/`Benchmarks` = `net10.0`；`App`/`UiTests` = `net10.0-windows`（`UseWPF=true`, `Platforms=x64`）；Platform `Contracts`/`SDK` = `net10.0` ⇒ 零跨 TFM 成本。
 - 目录：`src/WENSoundCleaner.Core/`（**不许出现任何 UI 类型**）、`src/WENSoundCleaner.App/`（WPF 外壳）、`tests/WENSoundCleaner.Tests/`、`tests/WENSoundCleaner.UiTests/`（真 `Show()`）、`tools/WENSoundCleaner.Benchmarks/`（手动跑）、`docs/`、`dist/`（gitignore）。
 - 正式库基线：`372,097,024 B`、`user_version=2`、3 表、**7 索引**、`5 / 537,953 / 142`。SHA-256 = `675ebc9bd8ab07bcf0701cefe5cee4131c4a98ec624e39e4ac1cf30915c9f17e`。**每次施工后必复核未被迁移。**
-- 测试基线：**Core 760 / UI 238**（2026-10-13，Stage 6-C 后）。正式音效库：`H:\2`、`H:\1`、`H:\SFX`、`H:\AMB`、`H:\新下载`（约 58.4 万条目）。
+- 测试基线：**Core 797 / UI 238**（2026-10-13，Stage 6-E 后；Stage 6 共新增 91 项）。正式音效库：`H:\2`、`H:\1`、`H:\SFX`、`H:\AMB`、`H:\新下载`（约 58.4 万条目）。
 - Platform 源码（**只读，不得改**）：`E:\WorkBuddy Ai\2026-10-12-21-01-52\WEN-Audio-Platform\`，Version **1.0.0**。
 
 ## ⭐ Git 基线（2026-10-13 建立，**取代「无 .git」旧结论**）
 - 仓库根 = 项目根 `.git`，分支 **`main`**；`core.autocrlf = true`（机器级 ⇒ LF→CRLF 警告无害）。
-- 基线提交 **`5b4d8534eaf251fffbd36dbc8595b619527aa191`**（363 文件 / 5.01 MB）；后续 `b30329e`/`f24773f`/`d395547`/`95752b3`/`956a7ca`/`2d239fc`/`46eaf71`/`8702e18`；**基线不得 amend**。
+- 基线提交 **`5b4d8534eaf251fffbd36dbc8595b619527aa191`**（363 文件 / 5.01 MB）；后续 `b30329e`/`f24773f`/`d395547`/`95752b3`/`956a7ca`/`2d239fc`/`46eaf71`/`8702e18`/`9a0063c`/`29ca12e`/`483a803`；**基线不得 amend**。
 - `.gitignore` = 标准 `dotnet new gitignore` 原样 + 末尾追加 `dist/`、`.workbuddy-ai/tmp/`、`*.test.db`。`.workbuddy-ai/` **非整目录忽略**：纳入 报告/`memory/`/`tools/`/`platform-integration/`。
 - 每次提交前 `git diff --cached --name-only | grep -Ei "\.db$|/bin/|/obj/|dist/|\.ico$|\.exe$"` 必须为空。
 - ⚠️ **遗留**：`Core.csproj:38` 引用**仓库外** Platform SDK ⇒ **全新克隆无法编译**（Stage 6 §五处理）。
@@ -61,5 +61,8 @@
 
 ## 当前进展锚点
 - **V1 已封板**（2026-10-12，版本 1.0.0，可发布）。**Platform 接入 Stage 0–5 已完成**（默认关闭，逐字节兼容单机）。**Stage 6-PRE Git 基线已建立**。
-- **Stage 6 正式施工进行中**：6-A 生产启动接线（R1，`2d239fc`）/ 6-B 授权闭环（R2，`46eaf71`）/ 6-C 授权 UI（`8702e18`）/ 6-D 可靠性（R3–R6）/ 6-E 测试 19 项 + RED-CHECK / §五 跨仓库 SDK 依赖方案 / §八 验收报告 15 项。
-- **Stage 6 完成后立即停止**：不自动开始 Stage 7、不自动开展三应用联合测试，等用户审阅。
+- **⭐ Stage 6 已全部完成**（2026-10-13）：6-A 启动接线 R1（`2d239fc`）/ 6-B 授权闭环 R2（`46eaf71`）/ 6-C 授权 UI（`8702e18`）/ 6-D 可靠性 R3–R6 + 竞态修复（`29ca12e`）/ 6-E 整阶段验收 21 项（`483a803`）/ §五 跨仓库依赖（`Directory.Build.props` + `platform-dependency.local.props.example`）。
+- ⏸️ **Stage 6 已完成即停**：不自动开始 Stage 7、不自动开展三应用联合测试，等用户审阅 `platform-integration/stage6-final-acceptance-report.md` 并授权。
+- ⚠️ 未验证（**不得标为通过**）：与真实 Platform 的互通、真实 Host 断线重连演练、Platform 版本不兼容场景。
+- ⚠️ 构建前置：Core 编译期引用仓库外的 Platform SDK ⇒ 见 `Directory.Build.props` 四条解析途径；`platform-dependency.local.props` **本机专属、不入库**。
+- ⚠️ 回收站里有 3941 条本项目测试临时产物（跑测试副产物）；`.workbuddy-ai/tmp/` 26 MB **保留未删**，等用户决定。

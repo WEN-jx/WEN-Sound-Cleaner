@@ -105,3 +105,30 @@
 - **UI 零实现**：可复用 `TaskCenterPanel`（`MainWindow.xaml:1238`）+ `NavTaskButton` 徽标（`MainViewModel.cs:449`）。⚠️ 顶层 Grid **4 行**（`:310-319`）**不得新增行**。
 - **「用户授权」可用已有能力表达**：`UpdateTaskStatusAsync(taskId, Running)`（状态机允许）⇒ **不需要协议扩展**。**无测试覆盖 `WaitingForUser → Running`**。
 
+
+### Stage 6 施工结论（2026-10-13 落地，**不要回退**）
+> 报告：`platform-integration/stage6-final-acceptance-report.md`（§八 15 项）、
+> `stage6-e-cross-repo-dependency.md`（§五）。提交 `2d239fc`/`46eaf71`/`8702e18`/`29ca12e`/`483a803`。
+
+- ⭐⭐ **R5 修法 = `FailSafelyAsync`**：**绝不**从 `Accepted`/`WaitingForUser` 直接 `FailTask`（非法转换，
+  会被 `TaskStateIllegal` 拒绝 ⇒ 任务永久卡在 `Accepted`、从 `ListPendingTasks` 消失、账本又已销账）。
+  必须**先经 `Running`** 再 Fail；已终态则什么都不做。`ExecuteAcceptedTaskAsync` **只从 `Running` 出发**去 `Completed`。
+- ⭐⭐ **R6 修法**：账本 `_journal.Begin` 必须在**接单之前**；接单失败走 `TryAcceptAsync` ——
+  **重读任务状态**区分三种形态：读不回 ⇒ 重试；`Accepted` ⇒ **按已接单继续**（响应丢失）；
+  终态 ⇒ 跳过；`Running` ⇒ **绝不重跑**（交给断线恢复）。
+- ⭐⭐ **批准/拒绝前必须等交接**：`_inFlight`（`ConcurrentDictionary<string, TaskCompletionSource>`）
+  既做互斥也做交接信号。轮询循环把任务推进到 `WaitingForUser` 后仍持互斥直到 `finally`，
+  用户恰在此窗口点「批准」时旧实现会返回「已批准但没执行」**且清单条目已被移走** ⇒ 任务静默丢失。
+  `ApproveAsync`/`RejectAsync` 入口先 `WaitForHandoverAsync`（上限 `HandoverWait = 3s`）。
+  ⚠️ **不要改回** `_running`（`ConcurrentDictionary<string, byte>`）—— 它没有交接能力。
+- ⭐⭐ **R3 修法**：生产启动路径调 `StartConnectSupervisor()`，**不是** `TryConnectAsync()`（后者只试一次）。
+  重连时**必须**先 `SafeDisposeAsync(旧客户端)` + `StopTaskLoopAsync()` + `_subscriptionStarted = false`，
+  否则「连上了但收不到事件、也接不了任务」。退避 = `NextReconnectDelay`（纯函数，2 的幂封顶）。
+- ⭐ **R4**：`RequestCancel` 必须把任务从 `PlatformAwaitingStore` 移除，否则它永远留在界面且批准必然失败。
+- ⭐ **§五 跨仓库依赖**：`Core.csproj` 用 `$(WenAudioPlatformSdkProject)`；解析在仓库根 `Directory.Build.props`
+  （① 属性 → ② `WEN_AUDIO_PLATFORM_ROOT` → ③ `platform-dependency.local.props`（**不入库**）→ ④ 同级目录约定）。
+  失败报 `WENPLATFORM001/002`。⚠️ **不得**改回写死的相对路径；**不得**把 `platform-dependency.local.props` 提交上去。
+- ⭐ **测试替身必须与真实 Platform 一样严**：`FakeTaskChannel` 现在按 Platform 真实状态机校验每一次推进
+  （`Transition` 非法即抛）。⚠️ 替身比真实宽松 = 「循环推进了非法转换」永远看不出来 —— R5 就是这样藏了很久。
+- ⭐ **RED-CHECK 纪律**：撤掉修复后必须确认**变红的原因正是被撤掉的那一行**（曾出现「只在行尾加注释、
+  语句仍在执行」的假红）。并发用例用 `TaskCompletionSource`/日志钩子造确定性停车点，**不许 `Thread.Sleep` 猜时序**。
