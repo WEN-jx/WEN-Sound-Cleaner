@@ -27,15 +27,24 @@
        3. 不新增任何 NuGet 包：SDK 与 Contracts 只用 .NET 共享框架。
 
     ⚠️ 耦合点（已知代价，登记在 Stage 1 决策记录里）：
-       构建期依赖 Platform 源码目录存在。该目录移动/删除会让 Cleaner 编译失败。
+       构建期依赖 Platform 源码目录存在 —— 但路径是**可配置**的，
+       由仓库根 Directory.Build.props 解析（见下方 ItemGroup 注释）。
        运行期【无此依赖】：Host 不在时全部接入功能静默降级，Cleaner 单机功能
        与 V1.0.0 完全一致（见 PlatformGateway）。
 
     ⚠️ 目标框架：Platform 的 Contracts/SDK 都是 net10.0，与本项目一致，
        不存在跨 TFM 适配问题。
   -->
+  <!--
+    ⚠️ 路径不在本文件里写死：它由仓库根的 Directory.Build.props 解析
+       （显式属性 → 环境变量 WEN_AUDIO_PLATFORM_ROOT → 本机覆盖文件 → 同级目录约定）。
+       解析不到会给出可操作的错误（WENPLATFORM001/002），
+       而不是丢给 MSBuild 一句「找不到 xxx.csproj」。
+       方案与前置条件见 .workbuddy-ai/platform-integration/stage6-e-cross-repo-dependency.md
+  -->
   <ItemGroup>
-    <ProjectReference Include="..\..\..\2026-10-12-21-01-52\WEN-Audio-Platform\src\WEN.Audio.SDK\WEN.Audio.SDK.csproj" />
+    <ProjectReference Include="$(WenAudioPlatformSdkProject)"
+                      Condition="'$(WenAudioPlatformSdkProject)' != ''" />
   </ItemGroup>
 
 </Project>

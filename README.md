@@ -78,6 +78,39 @@ E:\WEN Sound Cleaner Data\          ← 全部程序数据都在这里，删掉�
 
 前置：**.NET SDK 10**（本机验证版本：SDK `10.0.401` / 运行时 `10.0.12`）。
 
+### ⚠️ 构建前置条件：WEN Audio Platform 1.0 的源码
+
+本项目的 `Core` 在**编译期**直接引用 WEN Audio Platform 1.0 的真实 SDK 源码工程
+（`ProjectReference`，不是复制一份契约、也不是手编 DLL —— 这样协议一旦被改动，
+Cleaner 会**立刻编译失败**，而不是运行时静默出错）。
+
+Platform 是**独立仓库**，不在这棵源码树里。所以构建前必须让构建系统能找到它，
+任选一种方式即可：
+
+```text
+a. 目录并排（推荐，零配置）：
+     <父目录>\
+       ├─ SoundCleaner\        ← 本仓库
+       └─ WEN-Audio-Platform\  ← Platform 源码
+
+b. 环境变量：   set WEN_AUDIO_PLATFORM_ROOT=<Platform 仓库根>
+
+c. 命令行：     dotnet build WENSoundCleaner.slnx -p:WenAudioPlatformRoot=<Platform 仓库根>
+
+d. 本机覆盖文件：复制 platform-dependency.local.props.example 为
+   platform-dependency.local.props 并填写路径（该文件不进版本控制）
+```
+
+解析规则在仓库根 `Directory.Build.props`。
+找不到时构建会报 `WENPLATFORM001`（工程文件缺失时是 `WENPLATFORM002`），
+并直接列出上面四条做法 —— 而不是丢一句「找不到 xxx.csproj」。
+
+> 运行期**没有**这个依赖：Platform（Host）不在时全部接入功能静默降级，
+> 单机功能与 V1.0.0 完全一致。
+> 详细调查与方案见 `.workbuddy-ai/platform-integration/stage6-e-cross-repo-dependency.md`。
+
+### 构建命令
+
 ```bash
 # 构建全部项目（应当 0 警告 0 错误）
 dotnet build WENSoundCleaner.slnx -c Release

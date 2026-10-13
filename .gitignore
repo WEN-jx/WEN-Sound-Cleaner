@@ -509,3 +509,10 @@ dist/
 *_test.db
 TempDatabase/
 TempDirectory/
+
+# ---------- 本机构建路径覆盖（跨仓库依赖） ----------
+# Cleaner 的 Core 编译期引用 WEN Audio Platform 的 SDK 源码工程，
+# 而 Platform 是独立仓库。路径的解析规则见仓库根 Directory.Build.props；
+# 这台机器上的实际路径写在下面这个文件里 —— 它只对本人有意义，不进版本控制。
+# 仓库里保留的是 platform-dependency.local.props.example（模板）。
+platform-dependency.local.props

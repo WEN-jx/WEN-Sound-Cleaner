@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ============================================================
+  本机覆盖文件（模板）—— 复制成 platform-dependency.local.props 后使用
+  ============================================================
+
+  【它是干什么的】
+  Cleaner 的 Core 在编译期直接引用 WEN Audio Platform 1.0 的 SDK 源码工程。
+  Platform 是独立仓库，不在这棵源码树里，所以构建时必须能定位到它。
+
+  正常情况你【不需要】这个文件 —— 只要满足下面任一条即可：
+
+    · 把 Platform 仓库放在与本仓库**同级**的位置，目录名 WEN-Audio-Platform
+        <父目录>\
+          ├─ SoundCleaner\
+          └─ WEN-Audio-Platform\
+    · 或者设置环境变量 WEN_AUDIO_PLATFORM_ROOT=<Platform 仓库根>
+    · 或者命令行传 -p:WenAudioPlatformRoot=<Platform 仓库根>
+
+  只有当 Platform 放在一个「约定位置之外」的地方时，才需要这个文件。
+  例如本机的开发机上它位于一个 agent 工作目录里。
+
+  【为什么它不进版本控制】
+  它记录的是**这台机器**上的路径。把它提交上去等于把某一个人的目录结构
+  强加给所有人 —— 那正是「不要硬编码本机路径」要避免的事。
+  所以 .gitignore 里有它，仓库里只留这份模板。
+-->
+<Project>
+
+  <PropertyGroup>
+    <!--
+      只在没有别的方式给出路径时才生效（不覆盖环境变量与命令行）。
+      请把下面的示例路径改成你机器上 Platform 仓库的真实根目录。
+
+      ⚠️ 路径指向的是 Platform **仓库根**，不是 SDK 工程 ——
+         SDK 工程固定是 <根>\src\WEN.Audio.SDK\WEN.Audio.SDK.csproj。
+    -->
+    <WenAudioPlatformRoot Condition="'$(WenAudioPlatformRoot)' == ''">E:\path\to\WEN-Audio-Platform</WenAudioPlatformRoot>
+  </PropertyGroup>
+
+</Project>

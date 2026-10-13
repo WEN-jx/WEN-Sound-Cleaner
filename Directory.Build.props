@@ -1,0 +1,79 @@
+<Project>
+
+  <!--
+    ============================================================
+    跨仓库依赖：WEN Audio Platform 1.0（WEN.Audio.Contracts + WEN.Audio.SDK）
+    ============================================================
+
+    【问题是什么】
+    Cleaner 的 Core 在编译期直接引用 Platform 的真实 SDK 源码工程
+    （ProjectReference，不是复制源码、不是手编 DLL —— 理由见 Core.csproj 注释）。
+    但 Platform 是**独立仓库/独立目录**，不在这棵源码树里。
+    于是「构建期依赖一个本仓库之外的路径」这件事必须被显式解决，
+    否则一份全新的克隆根本编译不了。
+
+    【为什么不用其它方案】—— 详见
+    .workbuddy-ai/platform-integration/stage6-e-cross-repo-dependency.md
+
+      · Git Submodule：❌ 当前条件下不可能。本机这份 Platform 源码目录
+        连 .git 都没有（不是 Git 仓库），也没有任何可用远端可以 clone。
+        即便有，把 Platform 的提交钉进 Cleaner 的 gitlink 也不合适 ——
+        Platform 是独立维护的公共基础设施，升级不应该变成 Cleaner 的人工操作。
+      · 把 Platform 打成 .nupkg 放进仓库：❌ 违反「禁止把构建产物纳入提交」，
+        而且包里的契约可能与 Platform 源码漂移 —— 那正是 ProjectReference
+        想要避免的最难查的一类问题。
+      · 没有 Platform 源码时用 stub / 条件编译兜底：❌ 等于自己写一份契约副本，
+        会让「协议被破坏在编译期暴露」这个最重要的性质失效。
+      · 复制 Platform 源码进 Cleaner：❌ 施工单明确禁止。
+
+    【所以用这个】
+    把 Platform 根路径**参数化**，按下面的优先级解析；解析不到就**明确报错**，
+    而不是丢给 MSBuild 一句「找不到 xxx.csproj」。
+
+      ① 显式属性   -p:WenAudioPlatformRoot=<路径>   （最高优先级，用于 CI）
+      ② 环境变量   WEN_AUDIO_PLATFORM_ROOT
+      ③ 本机覆盖   platform-dependency.local.props  （不进版本控制，见 .gitignore）
+      ④ 路径约定   与本仓库并排的同级目录 ..\WEN-Audio-Platform
+                    （以及再上一级 ..\..\WEN-Audio-Platform）
+
+    ⚠️ 本文件里【没有】任何机器专属的绝对路径，也没有任何带时间戳的临时目录。
+       本机那份路径写在 ③ 的覆盖文件里，而那个文件不进版本控制。
+  -->
+
+  <!-- ① 显式属性已由调用方给出时什么都不做。 -->
+  <PropertyGroup>
+    <!-- ② 环境变量 -->
+    <WenAudioPlatformRoot Condition="'$(WenAudioPlatformRoot)' == '' AND '$(WEN_AUDIO_PLATFORM_ROOT)' != ''">$(WEN_AUDIO_PLATFORM_ROOT)</WenAudioPlatformRoot>
+  </PropertyGroup>
+
+  <!-- ③ 本机覆盖文件（可选）。存在才导入；它只在属性仍为空时设置路径。 -->
+  <Import Project="$(MSBuildThisFileDirectory)platform-dependency.local.props"
+          Condition="Exists('$(MSBuildThisFileDirectory)platform-dependency.local.props')" />
+
+  <PropertyGroup>
+    <!-- ④ 与机器无关的路径约定：把两个仓库并排放在一起就能直接编译。 -->
+    <WenAudioPlatformRoot Condition="'$(WenAudioPlatformRoot)' == '' AND Exists('$(MSBuildThisFileDirectory)..\WEN-Audio-Platform\src\WEN.Audio.SDK\WEN.Audio.SDK.csproj')">$(MSBuildThisFileDirectory)..\WEN-Audio-Platform</WenAudioPlatformRoot>
+    <WenAudioPlatformRoot Condition="'$(WenAudioPlatformRoot)' == '' AND Exists('$(MSBuildThisFileDirectory)..\..\WEN-Audio-Platform\src\WEN.Audio.SDK\WEN.Audio.SDK.csproj')">$(MSBuildThisFileDirectory)..\..\WEN-Audio-Platform</WenAudioPlatformRoot>
+
+    <!-- 最终要引用的工程文件。 -->
+    <WenAudioPlatformSdkProject Condition="'$(WenAudioPlatformRoot)' != ''">$(WenAudioPlatformRoot)\src\WEN.Audio.SDK\WEN.Audio.SDK.csproj</WenAudioPlatformSdkProject>
+  </PropertyGroup>
+
+  <!--
+    解析失败时给出可操作的错误，而不是让 MSBuild 抛一句难懂的话。
+    ⚠️ BeforeTargets 同时挂 restore 与 build 两条入口：
+       否则会出现「restore 悄悄成功了、build 才炸」这种更费解的情况。
+  -->
+  <Target Name="WenAudioPlatformDependencyCheck"
+          BeforeTargets="Restore;PrepareForBuild;CollectPackageReferences">
+
+    <Error Condition="'$(WenAudioPlatformSdkProject)' == ''"
+           Code="WENPLATFORM001"
+           Text="找不到 WEN Audio Platform 1.0 的源码目录，Cleaner 无法编译。&#10;&#10;Core 在编译期直接引用 Platform 的真实 SDK 源码工程（而不是复制一份契约），所以必须能定位到它。&#10;&#10;请任选一种方式提供路径：&#10;  1) 把 Platform 仓库与本仓库并排放置，目录名 WEN-Audio-Platform：&#10;       &lt;父目录&gt;\WEN-Audio-Platform\src\WEN.Audio.SDK\WEN.Audio.SDK.csproj&#10;  2) 设置环境变量 WEN_AUDIO_PLATFORM_ROOT=&lt;Platform 仓库根&gt;&#10;  3) 命令行：dotnet build -p:WenAudioPlatformRoot=&lt;Platform 仓库根&gt;&#10;  4) 复制 platform-dependency.local.props.example 为&#10;       platform-dependency.local.props（该文件不进版本控制）并填写路径&#10;&#10;详见 .workbuddy-ai/platform-integration/stage6-e-cross-repo-dependency.md" />
+
+    <Error Condition="'$(WenAudioPlatformSdkProject)' != '' AND !Exists('$(WenAudioPlatformSdkProject)')"
+           Code="WENPLATFORM002"
+           Text="WEN Audio Platform 的 SDK 工程不存在：$(WenAudioPlatformSdkProject)&#10;&#10;已解析出的 Platform 根目录：$(WenAudioPlatformRoot)&#10;请确认路径正确、且该仓库完整（应包含 src\WEN.Audio.SDK\WEN.Audio.SDK.csproj）。" />
+  </Target>
+
+</Project>
