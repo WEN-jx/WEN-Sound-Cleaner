@@ -46,6 +46,15 @@ public sealed class PlatformGateway : IPlatformGateway
     private readonly IPlatformLogger _log;
     private readonly PlatformTaskWiring? _taskWiring;
 
+    /// <summary>
+    /// 「等待用户授权」清单（Stage 6-B）。未配置任务接线时为 null。
+    ///
+    /// ⚠️ 在**构造函数**里就建好（而不是等连上再建）：
+    ///    用户完全可能先关掉程序、第二天再打开来处理待授权任务 ——
+    ///    那时候还没连上 Platform，但清单必须已经能读出来。
+    /// </summary>
+    private readonly PlatformAwaitingStore? _awaiting;
+
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private readonly CancellationTokenSource _shutdown = new();
 
@@ -77,6 +86,12 @@ public sealed class PlatformGateway : IPlatformGateway
         _taskWiring = taskWiring;
         _assetMap = new FileAssetMapStore(database);
 
+        // Stage 6-B：等待用户授权的清单 —— 落盘，且【未连接时也读得出来】。
+        if (taskWiring is not null)
+        {
+            _awaiting = new PlatformAwaitingStore(taskWiring.AwaitingPath);
+        }
+
         if (_options.Enabled)
         {
             _outbound = Channel.CreateBounded<OutboundEvent>(
@@ -100,6 +115,67 @@ public sealed class PlatformGateway : IPlatformGateway
 
     /// <inheritdoc />
     public event EventHandler<ConnectionState>? StateChanged;
+
+    // ================================================================
+    // 等待用户授权（Stage 6-B，IPlatformTaskCenter）
+    // ================================================================
+
+    /// <inheritdoc />
+    public IReadOnlyList<PlatformAwaitingTask> AwaitingTasks => _awaiting?.Entries ?? [];
+
+    /// <inheritdoc />
+    public event EventHandler? AwaitingTasksChanged;
+
+    private void RaiseAwaitingChanged()
+    {
+        try
+        {
+            AwaitingTasksChanged?.Invoke(this, EventArgs.Empty);
+        }
+        catch (Exception ex)
+        {
+            _log.Warn("待授权清单变化通知的订阅者抛出了异常（已忽略）。", ex);
+        }
+    }
+
+    /// <inheritdoc />
+    public Task<PlatformAuthorizationDecision> ApproveAsync(string taskId, CancellationToken ct = default) =>
+        ForwardToTaskLoopAsync(
+            taskId,
+            (loop, id, token) => loop.ApproveAsync(id, token),
+            "当前没有连上 WEN Audio Platform，无法批准任务（清单会保留，稍后可以再试）。",
+            ct);
+
+    /// <inheritdoc />
+    public Task<PlatformAuthorizationDecision> RejectAsync(string taskId, CancellationToken ct = default) =>
+        ForwardToTaskLoopAsync(
+            taskId,
+            (loop, id, token) => loop.RejectAsync(id, token),
+            "当前没有连上 WEN Audio Platform，无法拒绝任务（清单会保留，稍后可以再试）。",
+            ct);
+
+    /// <summary>
+    /// 把「批准 / 拒绝」转给接单循环 —— 只有它手上有与 Platform 的连接。
+    ///
+    /// ⚠️ 未连接（<see cref="_taskLoop"/> 为 null）时**明确返回 Unavailable**，
+    ///    而不是假装成功：拒绝必须回写 Platform，做不到就要如实说做不到。
+    /// </summary>
+    private Task<PlatformAuthorizationDecision> ForwardToTaskLoopAsync(
+        string taskId,
+        Func<PlatformTaskLoop, string, CancellationToken, Task<PlatformAuthorizationDecision>> action,
+        string unavailableMessage,
+        CancellationToken ct)
+    {
+        var loop = _taskLoop;
+
+        if (loop is null)
+        {
+            return Task.FromResult(new PlatformAuthorizationDecision(
+                PlatformAuthorizationOutcome.Unavailable, unavailableMessage));
+        }
+
+        return action(loop, taskId, ct);
+    }
 
     /// <summary>因为队列满而被丢弃的事件数（可观测性；不影响正确性）。</summary>
     public long DroppedEventCount { get; private set; }
@@ -554,15 +630,21 @@ public sealed class PlatformGateway : IPlatformGateway
 
         try
         {
+            var awaiting = _awaiting ?? new PlatformAwaitingStore(_taskWiring.AwaitingPath);
+
             var loop = new PlatformTaskLoop(
                 new PlatformTaskChannel(client),
                 new PlatformTaskJournal(_taskWiring.JournalPath),
+                awaiting,
                 _taskWiring.Authorization,
                 _assetMap,
                 _taskWiring.HandlerFactory(this),
                 _options.ApplicationId,
                 _log,
                 _taskWiring.PollInterval);
+
+            // 待授权清单的变化要透给界面（「来了一个需要你点头的任务」）。
+            loop.AwaitingTasksChanged += (_, _) => RaiseAwaitingChanged();
 
             loop.Start(ct);
             _taskLoop = loop;

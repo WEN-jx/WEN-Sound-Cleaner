@@ -85,6 +85,18 @@ public sealed class AppPaths
     public string PlatformTaskJournalFile => Path.Combine(DatabaseDirectory, "platform-tasks.json");
 
     /// <summary>
+    /// 「等待用户授权的 Platform 任务」文件（Stage 6-B）。
+    ///
+    /// ⚠️ 必须落盘，不能只放内存：这些任务在 Platform 上停在 <c>WaitingForUser</c>，
+    ///    而 <c>ListPendingTasks</c> **不会**返回它们 —— 一旦程序重启、
+    ///    这份清单丢了，这些任务就永远没有任何人能再处理，永远卡在 Platform 上。
+    ///
+    /// ⚠️ 和 <see cref="PlatformTaskJournalFile"/> 一样，它是**派生数据**：
+    ///    删掉它不会丢用户的素材，只会让「待授权列表」清空（Platform 侧的任务仍在）。
+    /// </summary>
+    public string PlatformAwaitingFile => Path.Combine(DatabaseDirectory, "platform-awaiting.json");
+
+    /// <summary>
     /// 「音频库状态快照」目录。
     ///
     /// 单独一个目录而不是塞进 Database：它是一份**派生数据** ——

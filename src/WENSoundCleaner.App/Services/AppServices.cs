@@ -93,10 +93,15 @@ public sealed class AppServices
                 new PlatformTaskWiring(
                     paths.PlatformTaskJournalFile,
 
+                    // Stage 6-B：等待用户授权的清单。⚠️ 必须落盘 ——
+                    // Platform 的 ListPendingTasks 看不到 WaitingForUser 的任务，
+                    // 清单丢了它们就永远没人能处理。
+                    paths.PlatformAwaitingFile,
+
                     // ⚠️ 默认：**拒绝**破坏性任务（移动 / 重命名 / 删除 / 恢复）。
                     //    它们会被推进 WaitingForUser，而不是被执行 ——
                     //    这是 Cleaner「绝不替用户动文件」这条铁律在接入层的落点。
-                    //    将来要在界面上提供「用户确认」之后，才应该在这里放开。
+                    //    用户可以在界面上逐个批准（Stage 6-C）。
                     new PlatformTaskAuthorization(),
 
                     // 处理器**惰性**构造：这个委托要到 StartTaskLoopAsync 那一刻才被调用。

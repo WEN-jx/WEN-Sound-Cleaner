@@ -159,6 +159,30 @@ public sealed record PlatformTaskExecution(
 public sealed record PlatformTaskTarget(AssetId AssetId, long? LocalFileId);
 
 /// <summary>
+/// 「等待授权」界面里一个文件的只读预览。
+///
+/// ============================================================
+/// 【为什么由处理器给出，而不是任务循环自己推】
+/// ============================================================
+/// 「<c>parameters.targetPath</c> 才是目标路径」这件事只有 <see cref="FileMoveTaskHandler"/> 知道；
+/// 「重命名 = 同目录 + newFileName」也只有它知道。
+/// 如果让任务循环去解析参数，同一个规则就会有两份实现 ——
+/// 两份实现早晚会走样，而走样的后果是**界面给用户看的路径和真正会被动的路径不是同一个**。
+///
+/// ⚠️ <see cref="SourcePath"/> / <see cref="TargetPath"/> 都只是**给人看的**，
+///    它们不参与执行：执行时仍然重新读一次磁盘与数据库。
+/// </summary>
+/// <param name="AssetId">Platform 资产 ID。</param>
+/// <param name="SourcePath">源路径（本地记录里的那个）。</param>
+/// <param name="TargetPath">目标路径（推不出来时为 null）。</param>
+/// <param name="Note">补充说明（例如「本地没有对应文件，执行时会跳过」）。</param>
+public sealed record PlatformTaskTargetPreview(
+    string AssetId,
+    string? SourcePath,
+    string? TargetPath,
+    string? Note);
+
+/// <summary>
 /// 处理器拿到的全部上下文。
 ///
 /// ⚠️ 它【不包含】<see cref="IPlatformTaskChannel"/>：处理器**不许**自己去调 Platform。
@@ -191,6 +215,15 @@ public interface IPlatformTaskHandler
 
     /// <summary>本处理器会不会动用户的文件（移动 / 重命名 / 删除 / 恢复都算）。</summary>
     bool IsDestructive { get; }
+
+    /// <summary>
+    /// 只读地描述「这次任务会动哪些文件」，供「等待用户授权」界面展示。
+    ///
+    /// ⚠️ 实现**绝不能动任何文件、也不能写数据库** —— 它是在用户还没点头之前被调用的。
+    ///    任何异常都要自己吞掉（返回空列表即可），因为「说不清会动什么」
+    ///    不该让任务直接失败，只该让界面少显示一点信息。
+    /// </summary>
+    IReadOnlyList<PlatformTaskTargetPreview> PreviewTargets(PlatformTaskContext context);
 
     /// <summary>
     /// 执行任务。
@@ -260,11 +293,19 @@ public sealed class PlatformTaskAuthorization
 /// ⚠️ 未接入 Platform 时**整条路径都不存在**（网关为 null，本记录也不会被构造）。
 /// </summary>
 /// <param name="JournalPath">任务流水账文件的完整路径。</param>
+/// <param name="AwaitingPath">
+/// 「等待用户授权」清单文件的完整路径（Stage 6-B）。
+///
+/// ⚠️ 刻意做成**必填**（没有默认值）：这份清单如果没人提供路径，
+///    R2 就会原封不动地回来 —— 待授权任务只活在内存里，重启即丢。
+///    必填能让「忘了接线」在编译期就被发现。
+/// </param>
 /// <param name="Authorization">授权闸门（默认拒绝破坏性任务）。</param>
 /// <param name="HandlerFactory">构造处理器集合（惰性求值）。</param>
 /// <param name="PollInterval">轮询间隔；null = <see cref="PlatformTaskLoop.DefaultPollInterval"/>。</param>
 public sealed record PlatformTaskWiring(
     string JournalPath,
+    string AwaitingPath,
     PlatformTaskAuthorization Authorization,
     Func<IPlatformEventSink, IEnumerable<IPlatformTaskHandler>> HandlerFactory,
     TimeSpan? PollInterval = null);

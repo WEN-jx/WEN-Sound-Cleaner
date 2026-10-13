@@ -170,6 +170,13 @@ public sealed class FakeTaskChannel : IPlatformTaskChannel
     /// <summary>某方法被调用的次数。</summary>
     public int CountOf(string name) => _calls.Count(c => c.Name == name);
 
+    /// <summary>
+    /// 置为 true 时，所有状态推进都抛异常 —— 用来模拟「Platform 暂时不可用」。
+    ///
+    /// ⚠️ 只在少数「写回失败时该怎么办」的用例里打开；默认 false，不影响其它测试。
+    /// </summary>
+    public bool FailStatusUpdates { get; set; }
+
     /// <summary>把某个任务标记成「已经被别人接手」，用于测试断线恢复。</summary>
     public void SetStatus(string taskId, TaskStatus status)
     {
@@ -204,6 +211,11 @@ public sealed class FakeTaskChannel : IPlatformTaskChannel
         string taskId, TaskStatus status, string? waitingReason = null, CancellationToken ct = default)
     {
         _calls.Add(new RecordedCall(nameof(UpdateTaskStatusAsync), taskId, status.ToString()));
+
+        if (FailStatusUpdates)
+        {
+            throw new InvalidOperationException("模拟 Platform 暂时不可用。");
+        }
 
         var task = _tasks[taskId];
 
@@ -280,6 +292,7 @@ public sealed class PlatformTaskFixture : IDisposable
 
         AssetMap = new FileAssetMapStore(Database.Service);
         JournalPath = Path.Combine(Database.RootDirectory, "platform-tasks.json");
+        AwaitingPath = Path.Combine(Database.RootDirectory, "platform-awaiting.json");
         Channel = new FakeTaskChannel();
 
         // Files.LibraryId 有外键约束（生产连接串开了 Foreign Keys），
@@ -301,6 +314,9 @@ public sealed class PlatformTaskFixture : IDisposable
     public FileAssetMapStore AssetMap { get; }
 
     public string JournalPath { get; }
+
+    /// <summary>「等待用户授权」清单文件（Stage 6-B）。</summary>
+    public string AwaitingPath { get; }
 
     public FakeTaskChannel Channel { get; }
 
@@ -372,6 +388,7 @@ public sealed class PlatformMoveFixture : IDisposable
 
         Channel = new FakeTaskChannel();
         JournalPath = Path.Combine(Database.RootDirectory, "platform-tasks.json");
+        AwaitingPath = Path.Combine(Database.RootDirectory, "platform-awaiting.json");
     }
 
     public TempDatabase Database { get; }
@@ -397,6 +414,9 @@ public sealed class PlatformMoveFixture : IDisposable
     public FakeTaskChannel Channel { get; }
 
     public string JournalPath { get; }
+
+    /// <summary>「等待用户授权」清单文件（Stage 6-B）。</summary>
+    public string AwaitingPath { get; }
 
     public DatabaseService Db => Database.Service;
 

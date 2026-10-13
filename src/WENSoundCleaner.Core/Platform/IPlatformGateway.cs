@@ -26,8 +26,10 @@ namespace WENSoundCleaner.Core.Platform;
 ///   · 发布失败 → 返回 false；
 ///   · 内部异常 → 记日志后吞掉，绝不向上冒泡到调用方（尤其是 UI 线程）。
 /// 「Platform 挂了导致 Cleaner 的扫描报错」是绝对不允许发生的。
+/// ⚠️ 它同时是「等待用户授权」的入口（<see cref="IPlatformTaskCenter"/>，Stage 6-B）：
+///    界面通过它看清单、点批准 / 拒绝。执行本身仍然只有一条路径（任务循环）。
 /// </summary>
-public interface IPlatformGateway : IPlatformEventSink, IAsyncDisposable
+public interface IPlatformGateway : IPlatformEventSink, IPlatformTaskCenter, IAsyncDisposable
 {
     /// <summary>当前连接状态。</summary>
     ConnectionState State { get; }

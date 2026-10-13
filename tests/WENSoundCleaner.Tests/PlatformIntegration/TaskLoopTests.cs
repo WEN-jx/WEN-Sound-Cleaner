@@ -137,6 +137,7 @@ public sealed class TaskLoopTests
         await using var loop = new PlatformTaskLoop(
             fixture.Channel,
             journal,
+            new PlatformAwaitingStore(fixture.AwaitingPath),
             PlatformTaskAuthorization.Default,
             fixture.AssetMap,
             [new FileMoveTaskHandler(fixture.Db, fixture.Workflow, renames: false)],
@@ -185,6 +186,7 @@ public sealed class TaskLoopTests
         await using var loop = new PlatformTaskLoop(
             fixture.Channel,
             journal,
+            new PlatformAwaitingStore(fixture.AwaitingPath),
             new PlatformTaskAuthorization { AllowDestructiveTasks = true },
             fixture.AssetMap,
             [new FileMoveTaskHandler(fixture.Db, fixture.Workflow, renames: false)],
@@ -232,6 +234,7 @@ public sealed class TaskLoopTests
         await using var loop = new PlatformTaskLoop(
             fixture.Channel,
             journal,
+            new PlatformAwaitingStore(fixture.AwaitingPath),
             // 显式放开破坏性授权（默认是拒绝的）。
             new PlatformTaskAuthorization { AllowDestructiveTasks = true },
             fixture.AssetMap,
@@ -333,6 +336,7 @@ public sealed class TaskLoopTests
         await using var loop = new PlatformTaskLoop(
             fixture.Channel,
             journal,
+            new PlatformAwaitingStore(fixture.AwaitingPath),
             PlatformTaskAuthorization.Default,
             fixture.AssetMap,
             [new HashAssetTaskHandler(fixture.Db)],
@@ -392,6 +396,7 @@ public sealed class TaskLoopTests
         return new PlatformTaskLoop(
             fixture.Channel,
             journal,
+            new PlatformAwaitingStore(fixture.AwaitingPath),
             authorization ?? PlatformTaskAuthorization.Default,
             fixture.AssetMap,
             handlers?.Invoke(NullPlatformEventSink.Instance)

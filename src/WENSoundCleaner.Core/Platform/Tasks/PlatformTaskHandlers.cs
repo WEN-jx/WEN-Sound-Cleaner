@@ -60,6 +60,42 @@ public sealed class HashAssetTaskHandler : IPlatformTaskHandler
     public bool IsDestructive => false;
 
     /// <inheritdoc />
+    public IReadOnlyList<PlatformTaskTargetPreview> PreviewTargets(PlatformTaskContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+
+        var previews = new List<PlatformTaskTargetPreview>(context.Targets.Count);
+
+        foreach (var target in context.Targets)
+        {
+            // ⚠️ 只读：只查数据库，不碰磁盘、不写任何东西。
+            try
+            {
+                if (target.LocalFileId is not { } fileId)
+                {
+                    previews.Add(new PlatformTaskTargetPreview(
+                        target.AssetId.Value, null, null, "本地没有对应的文件记录，执行时会跳过。"));
+                    continue;
+                }
+
+                var file = _database.GetFileById(fileId);
+
+                previews.Add(file is null
+                    ? new PlatformTaskTargetPreview(
+                        target.AssetId.Value, null, null, "本地文件记录已不存在，执行时会跳过。")
+                    : new PlatformTaskTargetPreview(target.AssetId.Value, file.FullPath, null, null));
+            }
+            catch (Exception)
+            {
+                // 说不清会动什么，不该让任务失败 —— 只是界面少显示一行。
+                previews.Add(new PlatformTaskTargetPreview(target.AssetId.Value, null, null, null));
+            }
+        }
+
+        return previews;
+    }
+
+    /// <inheritdoc />
     public Task<PlatformTaskExecution> ExecuteAsync(PlatformTaskContext context, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -186,6 +222,53 @@ public sealed class FileMoveTaskHandler : IPlatformTaskHandler
 
     /// <inheritdoc />
     public bool IsDestructive => true;
+
+    /// <inheritdoc />
+    public IReadOnlyList<PlatformTaskTargetPreview> PreviewTargets(PlatformTaskContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+
+        var previews = new List<PlatformTaskTargetPreview>(context.Targets.Count);
+
+        foreach (var target in context.Targets)
+        {
+            // ⚠️ 只读：只查数据库 + 解析参数，绝不 BuildPlan、绝不动磁盘。
+            //    界面要显示的是「它打算做什么」，不是「它已经做了什么」。
+            try
+            {
+                if (target.LocalFileId is not { } fileId)
+                {
+                    previews.Add(new PlatformTaskTargetPreview(
+                        target.AssetId.Value, null, null, "本地没有对应的文件记录，执行时会跳过。"));
+                    continue;
+                }
+
+                var file = _database.GetFileById(fileId);
+                if (file is null)
+                {
+                    previews.Add(new PlatformTaskTargetPreview(
+                        target.AssetId.Value, null, null, "本地文件记录已不存在，执行时会跳过。"));
+                    continue;
+                }
+
+                if (!TryResolveTargetPath(context.Task.Parameters, file, out var targetPath, out var pathError))
+                {
+                    previews.Add(new PlatformTaskTargetPreview(
+                        target.AssetId.Value, file.FullPath, null, pathError));
+                    continue;
+                }
+
+                previews.Add(new PlatformTaskTargetPreview(
+                    target.AssetId.Value, file.FullPath, targetPath, null));
+            }
+            catch (Exception)
+            {
+                previews.Add(new PlatformTaskTargetPreview(target.AssetId.Value, null, null, null));
+            }
+        }
+
+        return previews;
+    }
 
     /// <inheritdoc />
     public async Task<PlatformTaskExecution> ExecuteAsync(PlatformTaskContext context, CancellationToken ct)
