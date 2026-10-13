@@ -38,3 +38,70 @@
 - ⚠️⚠️ **撤销候选查询曾经是 O(n²)。** `Operations` 上**没有 `OriginalPath` 索引**，`NOT EXISTS (… newer.Id > o.Id)` 退化成 `SEARCH … USING INTEGER PRIMARY KEY (rowid>?)`；30 万行、5 万行时 **139 秒**。改成 `WITH latest(Id, OriginalPath) AS (SELECT MAX(Id), OriginalPath … GROUP BY OriginalPath)` + 相关 `IN` ⇒ **快 1,341 倍**（103.7 ms）。**没加索引**。必须用 `IN` 而非 `JOIN`（同一路径在多个库各有一行 `Files`，`JOIN` 会把 `FileCount`/`TotalBytes` 算重）。
 - 已实测但**决定暂不加** `IX_Files_Status_FileHash_FileSize`（分组再快约 2×，代价 +20.2% 体积、插入慢 16%）。数据已存档。
 
+## 已封板功能硬约束（2026-10-13 从 MEMORY.md 拆出）
+
+> 完整叙述见各自报告：Snapshot → `stage6-report.md`；移动/R1/R2 → `step3-r1-r2-report.md`；单实例 → `step3-task-a-*-report.md`；V1 封板 → `v1-final-seal-report.md`。
+
+### Snapshot（阶段 6 启动变化检测）
+- ⭐⭐ `TopLevelEntries == null` = 保存时根目录不可访问；**空列表** = 当时确实空。探测不可达 ⇒ `Unconfirmed`，**绝不报 `RemovedEntries`**（外置硬盘离线 ≠ 用户删库）。
+- 四态 `Unchanged`/`Changed`/`Unconfirmed`/`NotRecorded`；没变化静默进入。
+- UI：顶层 Grid 4 行（`LibraryChangeBanner` 在 `Row=1`，默认 Collapsed）；「知道了」**只关横幅，不得顺手触发扫描**；**无自动消失计时器**。
+
+### 文件移动 + R1/R2（`step3-r1-r2-report.md`）
+- ⭐ `Core/Files/` 有**源码级护栏**禁出现 `IScanService`/`AudioScanService`/`GROUP BY`/`Directory.EnumerateFiles` ⇒ `FileMoveWorkflow` **必须待在 `Core/Files/` 之外**。
+- ⭐⭐ **同步失败时【绝不能】自动扫**：`ScanWorkspace._insertCommand` 把 `FileHash` 写死 NULL ⇒ 自动扫 = 用「丢内容指纹」换「看起来一致」。判据必须是 **`move.Succeeded`**，不是 `move.FileWasMoved`。
+- 结局 5 种 `Moved`/`MovedNotConfirmed`/`MovedNotSynced`/`Rejected`·`Failed`；`DatabaseIsSynced` 与 `Succeeded` **刻意分开**；界面只转述 `plan.BlockMessage`。
+- **R1**：`OperationGate.BeginNestedScope()` **可嵌套**（`AsyncLocal` + `_owner` + `_depth`）；`FileMoveWorkflow` 全程持闸。**绝不能**外面再套普通 `TryEnter`（不可重入）。⭐ 新服务构造参数 `OperationGate gate` **一律不给默认值**（`AudioScanService` 除外）。
+- **R2**：`IsFileMoveInProgress` 推到 `Stage9ViewModel`/`PackagePairViewModel`；`CanCleanEmptyFolders`/`CanMerge` 加 `&& !IsFileMoveInProgress`；`CanAnalyze`/`CanScanEmptyFolders` **刻意不挡（只读）**。
+- ⭐⭐ **顺序陷阱**：`ObservableObject.SetProperty` 是「先赋值 + 通知，再返回 true」⇒ `if (SetProperty(...)) { 推派生状态; }` 会让**通知先于派生状态发出**。`MainViewModel.IsMovingFile` 已改成**先推派生状态、再 `OnPropertyChanged`**。
+- ⚠️ **3 个潜伏口子（当前全不可达）**：① 嵌套判据只看令牌身份、不核对 `_depth`；② `OperationGate.cs:190-192` 先发布 `_owner` 再写 `_depth=1`；③ `NestedScope.Dispose` 无条件 `Value = null`。**最小修复（未实施）**：M1 `_owner` 挪到最后发布；M2 `BeginNestedScope` 保存/恢复旧值。
+
+### 单实例（任务 A + A-R1 + A-R2）
+- ⭐ 顺序固定「**抢锁 →（抢到才）建服务 → 开窗口**」；抢不到 `Shutdown(0)`，**绝不建 AppServices、不碰数据库、不开窗口**。锁唯一释放点 `App.OnExit` ⇒ 点 × 隐藏到托盘走不到 `OnExit` ⇒「隐藏仍持锁」结构上自动成立。`Dispose()` 只关句柄不 `ReleaseMutex`；`AbandonedMutexException` 当成「拿到了」。
+- ⭐⭐ **管道 ACL 唯一入口** = `NamedPipeServerStreamAcl.Create(...)`（构造函数**无一接受 `PipeSecurity`**），⚠️ **必须显式传 `inBufferSize`/`outBufferSize`**；`SetAccessRuleProtection(true,false)` = 断开继承；零新增 NuGet（`System.IO.Pipes.AccessControl.dll` 在 .NET 10 是空门面）。
+- ⭐⭐ 并发测试必须**两道 `Barrier`**（赢家线程结束内核会把互斥体标 abandoned，输家 `WaitOne(0)` 抛 `AbandonedMutexException`）。
+- 其余细节（退避 `200×2^(n-1)` 封顶 2s、取消优先于故障、`ShouldIgnoreWakeRequest` 判据写在 `InvokeAsync` lambda 内部、22 条测试、SID `...-1034`）见 `step3-task-a-r1-reliability-report.md` / `step3-task-a-r2-pipe-acl-report.md`。
+
+### V1 封板（2026-10-12，`v1-final-seal-report.md`）
+- 交付物：`README.md`、`docs/用户使用说明.md`、`docs/已知问题与限制.md`、`src/WENSoundCleaner.App/Assets/app.ico`（9 尺寸）、`dist/framework-dependent/`。版本号 **1.0.0**（`AppInfo.Version` 与 exe `<Version>` **必须一起改**）。
+- ⭐⭐ **启动对正式库零写入**：`DatabaseService.Initialize()` 的 `PRAGMA user_version = N` **只在版本不同时才执行**（原先无条件 ⇒ 改写第 1 页头部 3 字节 + 丢 18 条 `.db-journal`）。**不要回退成无条件写**。
+- ⭐⭐ **不要给 `App.csproj` 加 `<RuntimeIdentifier>`**（会让日常构建输出变成 RID 专属子目录并逼测试项目也带 RID）。发布时才用命令行 `-r win-x64 --self-contained false`。
+- ⭐⭐ **图标必须是「未压缩 32 位 BMP」的 ICO**（PNG 压缩条目可能被读成空白）。生成器 `.workbuddy-ai/tools/make-app-icon.py` 用**解析式抗锯齿**，**不要改回超采样**。ICO 里 `biHeight` 须为实际高度 **2 倍**，XOR 位图 BGRA 自下而上。
+- ⭐ `--mode realdb` **复制**正式库到临时目录再测，**正式库全程不被打开**。副本实测（537,953 行）：点一下就触发的查询 ≤ 250 ms；全表聚合 1.5–3.3 s；所有查询都在 `Task.Run` 里 ⇒ 慢但不冻结界面。
+- ⚠️ **未验证项**（不得标为通过）：真实 58.4 万条目完整扫描耗时、跨 Windows 用户 ACL 拒绝、运行中拔盘、托盘「退出软件」路径、长时间浸泡测试。
+
+### 其他已知残留（未擅自修改）
+- ⚠️ 闸门仍是**进程内**的；`ScanThrew` 与 `TargetExtensionNotSupported`（`FileMoveService.cs:256-259`）**无测试**；无真实多线程压力测试；移动无撤销、只支持单文件、不重命名；磁盘中途拔出/进程被杀未处理。
+- ⭐ **唯一可自愈写错路径**：移动期间起 Hash ⇒ 若在移动前取到「源记录」，移动后文件已不在 ⇒ 写成 `UNREADABLE` 而非 `MISSING`（下次整库扫描自愈）。
+- ⭐ **库根边界**：`SuggestedScanRoots` 用 `Path.GetDirectoryName` ⇒ 文件正好在库根时父目录 == 库根 ⇒ `ScanScope.IsFullLibrary = true` ⇒ 移动后「局部扫描」**退化为整库扫描 + 全表 `ANALYZE`**。已修：`AudioScanService.Run` 收尾 `DatabaseStatistics.Refresh` 改 `if (isFullLibrary)`。
+- ⚠️ `tests/.../FileMoveServiceTests.cs:498` 的 `File.Delete(source)` 落 1 条回收站条目/次。
+- ⚠️ `.workbuddy-ai/tmp/`（含 26 MB `list-C.txt` 等 09-29/09-30 取证产物）**保留未删**，归属待用户决定。
+
+## Platform 接入硬约束（2026-10-13，`platform-integration/`）
+
+> Stage 0–5 交付 → `stage5-delivery-report.md`；Stage 6 施工前审计 → `stage6-pre-construction-audit.md`；Git 基线 → `stage6-pre-git-baseline-report.md`。
+
+### 架构与协议
+- 代码 `src/WENSoundCleaner.Core/Platform/`（11 文件，`Tasks/` 4 个）+ 测试 `tests/WENSoundCleaner.Tests/PlatformIntegration/`（5 文件，32 用例，**全 Mock ⇒ 不得描述为真实生态互通**）。
+- 传输 = Named Pipe + **JSON-RPC 2.0**（单行 JSON + `\n`，上限 16 MiB），管道名 `WEN.Audio.Platform.v1`；客户端协议版本 `1.0`；`ApplicationKind.SoundCleaner`（枚举值 0）。`AssetId` = UUIDv7（前缀 `asset:`）；`ContentId` = `sha256:<64位小写hex>`。
+- **任务状态机 10 态**（`TasksModel.cs:99-113`）：`[Created]=[Pending,Accepted,Cancelled]`、`[Pending]=[Accepted,Cancelled]`、`[Accepted]=[Running,WaitingForUser,Cancelled]`、`[Running]=[Completed,Failed,WaitingForUser,Cancelled,Interrupted]`、`[WaitingForUser]=[Running,Cancelled,Failed]`（**不含 Completed**）、`[Interrupted]=[Running,Failed,Recoverable,Cancelled]`、`[Recoverable]=[Running,Failed,Cancelled]`、`[Completed]=[]`、`[Failed]=[Recoverable]`、`[Cancelled]=[]`。
+- ⭐ 能力授权：`AuthorizationService.Requirements` 用 `allowed.Any(...)`（满足任意一个即可）；任务生命周期方法**无能力要求**。`ListPendingAsync` SQL 只返 `Created/Pending`（`Stores.cs:63-75`）。
+
+### 设计决策（不可回退）
+- ⭐⭐ **`PlatformIntegrationOptions.Enabled` 默认 `false`** ⇒ 未启用时一个 SDK 对象都不建，单机运行与 V1.0.0 **逐字节一致**。`ProtocolVersion` 是 **const**。
+- ⭐⭐ **`FileAssetMap` 双身份列**（**刻意偏离** Platform SOP §1.1 单列建议）：`asset_id`=Cleaner 本地稳定身份（立即全量生成，UUIDv7）；`platform_asset_id`=Platform 生成（`CreateAssetAsync` 内部 `AssetId.New()`，`AssetDraft` **无** `assetId` 字段 ⇒ 客户端无法指定），按需回填、初始全 NULL。schema **v2→v3 纯增表**，真实库**未迁移**。
+- ⭐⭐ **协议覆盖缺口（未擅自扩展 Platform）**：`AssetHashUpdated`/`AssetDeleted`/`AssetRestored`/`AssetRenamed` 在 `PlatformServices` **无发送点** ⇒ 哈希完成/删除/恢复/丢失/磁盘离线**无 API 可表达**，只在网关记日志。
+- ⭐⭐ **任务授权闸门默认拒绝破坏性任务**：`PlatformTaskAuthorization.Default` ⇒ 移动/重命名进 `WaitingForUser`，**不执行也不失败**。第二道闸门 = 任务参数 `confirmed: true`。**两道都缺一不可**。
+- ⭐ **幂等键必须确定性** `wen.sound-cleaner:{taskId}`（带时间戳/Guid 会让 Platform 去重完全失效）；**断线恢复只迁移状态不自动重跑**（`Interrupted`→`Recoverable`）；账本 = JSON 小文件（`AppPaths.PlatformTaskJournalFile` = `Database\platform-tasks.json`，派生数据）。
+- ⭐ `FileMoveTaskHandler` 复用 V1 封板 `FileMoveWorkflow`，**一行移动逻辑没重写**；`HashAssetTaskHandler` 用 `FileHasher` 而**不走** `AudioHashService`（后者按库批处理，会把「算 3 个」变成「扫全库」）。
+- ⭐ `DatabaseService` **无** `Execute(sql)`/无参 `CountFiles()`；`CreateCommand()` **自动复用** `BeginBatch()` 事务 ⇒ 批量写入必须走 DatabaseService 方法。
+
+### Stage 6 施工前审计发现（R1–R6）
+- ⭐⭐ **R1 接入层运行时不可达**：`AppServices.CreateWithPlatform`（`AppServices.cs:436`）与 `IPlatformGateway.TryConnectAsync`（`PlatformGateway.cs:112`）在**生产代码零调用点**；`App.xaml.cs:204` 用 `CreateDefault()` ⇒ `Platform=null`、`events=NullPlatformEventSink`。订阅/接单**只在 TryConnectAsync 成功后启动**（`:194-198`）⇒ **即使 `Enabled=true` 也永不连接**。`Core/Platform/` 15 文件全是死代码。
+- ⭐⭐ **R2 `WaitingForUser` 死胡同**：入口唯一（`PlatformTaskLoop.cs:254-263` 授权闸门）；状态**只存 Platform 端**，Cleaner 本地不保存；**授权/拒绝/恢复三条出口全未实现**；`ListPendingTasks` 只返回 `Created/Pending` ⇒ 轮询永远看不到它。
+- ⭐⭐ **R5 协议文档 ≠ 实现**：`task-protocol.md:121` 写 `WaitingForUser → Completed`，但 `TasksModel.cs:107` 合法后继是 `[Running, Cancelled, Failed]` ⇒ **必须「先转 Running 再 Complete」**。不改 Platform 代码。
+- **R3** 无断线重连（仅配置项存在）；**R4** 取消对 WaitingForUser 无效；**R6** `AcceptTask` 非幂等（`TaskManager.cs:93` 用 `CanTransition`，Accepted→Accepted 返 true）。
+- **安全设计成立**：授权前零文件操作；`FileMoveService.Execute:322-342` `Recheck` 覆盖「等待期间文件变了/源不存在/目标已存在」；`PlatformTaskContext` **不含** `IPlatformTaskChannel` ⇒ 处理器无法直连 Platform；Platform 任务比本地操作**多两道闸门**。
+- **UI 零实现**：可复用 `TaskCenterPanel`（`MainWindow.xaml:1238`）+ `NavTaskButton` 徽标（`MainViewModel.cs:449`）。⚠️ 顶层 Grid **4 行**（`:310-319`）**不得新增行**。
+- **「用户授权」可用已有能力表达**：`UpdateTaskStatusAsync(taskId, Running)`（状态机允许）⇒ **不需要协议扩展**。**无测试覆盖 `WaitingForUser → Running`**。
+
