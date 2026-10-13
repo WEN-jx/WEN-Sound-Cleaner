@@ -1266,6 +1266,210 @@
                                     Click="TaskCenterCloseButton_Click" />
                         </Grid>
 
+                        <!--
+                            ============================================================
+                            等待你授权的任务（Stage 6-C）
+                            ============================================================
+                            Platform 上处于 WaitingForUser 的任务用 ListPendingTasks
+                            【看不到】—— 没有这一段，用户就永远没有机会处理它们，
+                            那些任务会在 Platform 上一直卡着。
+
+                            ⚠️ 这一段【只在真的有待授权任务（或刚做完一次决定还有
+                               反馈要看）时才出现】。单机模式下它一个像素都不占
+                               （PlatformAuthorization.ShowSection 恒为 false）。
+
+                            ⚠️ 它是面板【内部】的一段，不是新面板、也不是新的 Grid 行 ——
+                               顶层 Grid 依然是「顶栏 / 横幅 / 主工作区 / 状态栏」四行。
+
+                            ⚠️⚠️ 这里【绝不允许】出现任何「已完成」的说法：
+                               一条任务出现在这里就意味着它【还没有执行】。
+                               在用户点头之前，Cleaner 不会碰任何文件。
+                        -->
+                        <StackPanel x:Name="PlatformAuthorizationSection"
+                                    Visibility="{Binding PlatformAuthorization.ShowSection,
+                                                         Converter={StaticResource BoolToVis}}">
+
+                            <TextBlock Text="等待你授权的任务"
+                                       Style="{StaticResource AudioToolSectionLabelText}" />
+                            <TextBlock Text="外部应用请求了会改动磁盘文件的操作。在你点头之前，程序不会碰任何文件。"
+                                       Style="{StaticResource AudioToolMutedText}"
+                                       Margin="0,4,0,0"
+                                       TextWrapping="Wrap" />
+
+                            <ItemsControl x:Name="PlatformAwaitingItemsControl"
+                                          ItemsSource="{Binding PlatformAuthorization.Tasks}"
+                                          Margin="0,8,0,0">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Style="{StaticResource AudioToolInnerCard}"
+                                                Padding="10"
+                                                Margin="0,0,0,8">
+                                            <StackPanel>
+
+                                                <!-- 操作类型 + 任务 ID -->
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0"
+                                                               Text="{Binding TypeText}"
+                                                               Style="{StaticResource AudioToolBodyText}"
+                                                               FontWeight="SemiBold"
+                                                               TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Grid.Column="1"
+                                                               Text="{Binding TaskIdText}"
+                                                               Style="{StaticResource AudioToolStatusText}"
+                                                               Margin="8,0,0,0"
+                                                               VerticalAlignment="Center"
+                                                               ToolTip="{Binding TaskId}" />
+                                                </Grid>
+
+                                                <!-- 来源应用 -->
+                                                <Grid Margin="0,6,0,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="来源"
+                                                               Style="{StaticResource AudioToolStatusText}"
+                                                               Margin="0,0,8,0" MinWidth="34" />
+                                                    <TextBlock Grid.Column="1"
+                                                               Text="{Binding SourceApplicationText}"
+                                                               Style="{StaticResource AudioToolBodyText}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               ToolTip="{Binding SourceApplicationText}" />
+                                                </Grid>
+
+                                                <!-- 开始等待的时间 -->
+                                                <Grid Margin="0,4,0,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="等待自"
+                                                               Style="{StaticResource AudioToolStatusText}"
+                                                               Margin="0,0,8,0" MinWidth="34" />
+                                                    <TextBlock Grid.Column="1"
+                                                               Text="{Binding WaitingSinceText}"
+                                                               Style="{StaticResource AudioToolBodyText}" />
+                                                </Grid>
+
+                                                <!-- 逐文件的源 / 目标路径预览 -->
+                                                <TextBlock Text="{Binding AssetCountText}"
+                                                           Style="{StaticResource AudioToolStatusText}"
+                                                           Margin="0,6,0,0"
+                                                           TextWrapping="Wrap" />
+
+                                                <ItemsControl ItemsSource="{Binding Assets}"
+                                                              Margin="0,6,0,0">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <StackPanel Margin="0,0,0,6">
+                                                                <TextBlock Style="{StaticResource AudioToolBodyText}"
+                                                                           TextTrimming="CharacterEllipsis"
+                                                                           TextWrapping="NoWrap"
+                                                                           Text="{Binding SourceText, StringFormat=源：{0}}"
+                                                                           ToolTip="{Binding SourceText}" />
+                                                                <TextBlock Style="{StaticResource AudioToolBodyText}"
+                                                                           Margin="0,2,0,0"
+                                                                           TextTrimming="CharacterEllipsis"
+                                                                           TextWrapping="NoWrap"
+                                                                           Text="{Binding TargetText, StringFormat=目标：{0}}"
+                                                                           ToolTip="{Binding TargetText}"
+                                                                           Visibility="{Binding HasTarget,
+                                                                                                Converter={StaticResource BoolToVis}}" />
+                                                                <TextBlock Style="{StaticResource AudioToolMutedText}"
+                                                                           Margin="0,2,0,0"
+                                                                           TextWrapping="Wrap"
+                                                                           Text="{Binding NoteText}"
+                                                                           Visibility="{Binding HasNote,
+                                                                                                Converter={StaticResource BoolToVis}}" />
+                                                            </StackPanel>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+
+                                                <!-- 风险说明：批准之后会发生什么 + 现在什么都没发生 -->
+                                                <TextBlock Text="{Binding RiskText}"
+                                                           Style="{StaticResource AudioToolMutedText}"
+                                                           Margin="0,4,0,0"
+                                                           TextWrapping="Wrap" />
+
+                                                <!-- 执行状态 -->
+                                                <Grid Margin="0,8,0,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="状态"
+                                                               Style="{StaticResource AudioToolStatusText}"
+                                                               Margin="0,0,8,0" MinWidth="34" />
+                                                    <TextBlock Grid.Column="1"
+                                                               Text="{Binding StatusText}"
+                                                               Style="{StaticResource AudioToolBodyText}"
+                                                               TextWrapping="Wrap" />
+                                                </Grid>
+
+                                                <!--
+                                                    ⚠️ 决定入口【默认就在这儿、且没有被预先勾选】
+                                                        —— 这里刻意不用 CheckBox：
+                                                        「批准」是一个会改动磁盘文件的操作，
+                                                        绝不能有任何「默认已同意」的形态。
+                                                -->
+                                                <StackPanel Orientation="Horizontal"
+                                                            Margin="0,8,0,0"
+                                                            Visibility="{Binding IsNotConfirming,
+                                                                                 Converter={StaticResource BoolToVis}}">
+                                                    <Button Content="批准并执行"
+                                                            Style="{StaticResource AudioToolButton}"
+                                                            IsEnabled="{Binding CanDecide}"
+                                                            Click="ApproveAwaitingTaskButton_Click" />
+                                                    <Button Content="拒绝"
+                                                            Style="{StaticResource AudioToolButton}"
+                                                            Margin="6,0,0,0"
+                                                            IsEnabled="{Binding CanDecide}"
+                                                            Click="RejectAwaitingTaskButton_Click" />
+                                                </StackPanel>
+
+                                                <!-- 二次确认：再点一下才真的执行 -->
+                                                <StackPanel Margin="0,8,0,0"
+                                                            Visibility="{Binding IsConfirming,
+                                                                                 Converter={StaticResource BoolToVis}}">
+                                                    <TextBlock Text="确认要执行吗？点了「确认执行」之后才会真的动文件。"
+                                                               Style="{StaticResource AudioToolBodyText}"
+                                                               Foreground="{StaticResource AudioToolWarnBrush}"
+                                                               TextWrapping="Wrap" />
+                                                    <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                                        <Button Content="确认执行"
+                                                                Style="{StaticResource AudioToolButton}"
+                                                                IsEnabled="{Binding CanDecide}"
+                                                                Click="ConfirmApproveAwaitingTaskButton_Click" />
+                                                        <Button Content="取消"
+                                                                Style="{StaticResource AudioToolButton}"
+                                                                Margin="6,0,0,0"
+                                                                Click="CancelApproveAwaitingTaskButton_Click" />
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <!-- 上一次批准 / 拒绝的结果（如实转述，绝不吞掉失败） -->
+                            <TextBlock Text="{Binding PlatformAuthorization.StatusText}"
+                                       Style="{StaticResource AudioToolStatusText}"
+                                       Margin="0,4,0,0"
+                                       TextWrapping="Wrap"
+                                       Visibility="{Binding PlatformAuthorization.HasStatus,
+                                                            Converter={StaticResource BoolToVis}}" />
+
+                            <Border Height="1"
+                                    Background="{StaticResource AudioToolBorderBrush}"
+                                    Margin="0,16,0,16" />
+                        </StackPanel>
+
                         <!-- ============ 扫描 ============ -->
                         <TextBlock Text="扫描"
                                    Style="{StaticResource AudioToolSectionLabelText}" />

@@ -164,6 +164,58 @@ public partial class MainWindow : Window
     private void TaskCenterCloseButton_Click(object sender, RoutedEventArgs e) =>
         Shell.Close(ShellPanel.TaskCenter);
 
+    // ================================================================
+    // 等待你授权的任务（Stage 6-C）
+    //
+    // ⚠️ 本文件在这里【依然只做转发】：
+    //    它不知道任务是什么、也不知道批准之后会发生什么 ——
+    //    只把「用户点了哪一条的哪个按钮」转给视图模型。
+    //    真正动文件的那条路径在 Core 的接单循环里，一行都不在这儿。
+    //
+    // ⚠️ 行对象从按钮的 DataContext 上取：每一条待授权任务是一个
+    //    ItemsControl 项，它的 DataContext 就是那一个 AwaitingTaskRow。
+    // ================================================================
+
+    /// <summary>「批准并执行」—— 只是进入二次确认，此时【什么都不执行】。</summary>
+    private void ApproveAwaitingTaskButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (RowOf(sender) is { } row)
+        {
+            _viewModel.PlatformAuthorization.BeginApprove(row);
+        }
+    }
+
+    /// <summary>二次确认里的「确认执行」—— 这一下才会真的动文件。</summary>
+    private async void ConfirmApproveAwaitingTaskButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (RowOf(sender) is { } row)
+        {
+            await _viewModel.PlatformAuthorization.ApproveAsync(row);
+        }
+    }
+
+    /// <summary>二次确认里的「取消」—— 退出确认，不改变任何状态。</summary>
+    private void CancelApproveAwaitingTaskButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (RowOf(sender) is { } row)
+        {
+            _viewModel.PlatformAuthorization.CancelApprove(row);
+        }
+    }
+
+    /// <summary>「拒绝」—— 如实回写 Platform 为 Cancelled，绝不碰任何文件。</summary>
+    private async void RejectAwaitingTaskButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (RowOf(sender) is { } row)
+        {
+            await _viewModel.PlatformAuthorization.RejectAsync(row);
+        }
+    }
+
+    /// <summary>取按钮所属的那一条待授权任务。</summary>
+    private static AwaitingTaskRow? RowOf(object sender) =>
+        (sender as FrameworkElement)?.DataContext as AwaitingTaskRow;
+
     private void MoreMenuButton_Click(object sender, RoutedEventArgs e) =>
         Shell.Toggle(ShellPanel.MoreMenu);
 

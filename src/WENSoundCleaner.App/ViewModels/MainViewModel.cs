@@ -203,6 +203,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Restore = new RestoreViewModel(_services.Restore);
         Stage9 = new Stage9ViewModel(_services);
 
+        // Platform 的「等待用户授权」清单（Stage 6-C）。
+        //
+        // ⚠️ _services.Platform 为 null 表示「按配置不接入 Platform」——
+        //    那时候这一段视图模型恒为空、界面上一行都不显示，
+        //    与 V1.0.0 的单机界面逐像素一致。
+        PlatformAuthorization = new PlatformAuthorizationViewModel(_services.Platform);
+        PlatformAuthorization.PropertyChanged += OnPlatformAuthorizationPropertyChanged;
+
         // 外壳（顶部命令栏 / 辅助面板 / 状态栏）的状态机。
         // 它【不认识】本类，本类也不去驱动它的开关。
         //
@@ -212,6 +220,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         //    只有读、没有写的死配置。宽度现在就是 ShellViewModel 里
         //    夹紧到 220–280 / 300–420 的常量（需求 §25.25）。
         Shell = new ShellViewModel();
+
+        // 打开后台任务面板时把「待授权清单」重新读一遍。
+        //
+        // ⚠️ 为什么必须在**打开的那一刻**读：清单变化是事件通知的，
+        //    而事件可能在订阅之前就发生过（程序刚启动、Platform 那边
+        //    已经派过任务了）。只靠事件的话，用户会看到一份过期（空）的清单，
+        //    而那正是「任务永远没人处理」这个 bug 的另一种形态。
+        Shell.PropertyChanged += OnShellPropertyChanged;
 
         // 「执行清理」的可用性 = 「有保留选择」AND「没有别的任务在跑」。
         // 前半句在 Duplicates 里，后半句在本类里，所以这里要盯着它的变化。
@@ -257,6 +273,21 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// 界面通过 <c>{Binding Stage9.xxx}</c> 绑定它。
     /// </summary>
     public Stage9ViewModel Stage9 { get; }
+
+    /// <summary>
+    /// 「等待你授权的任务」那一段的视图模型（Stage 6-C）。
+    ///
+    /// ============================================================
+    /// 【它为什么必须存在】
+    /// ============================================================
+    /// Platform 上处于 <c>WaitingForUser</c> 的任务，用 <c>ListPendingTasks</c>
+    /// 【看不到】—— 也就是说，如果没有这一段界面，用户永远没有机会批准它们，
+    /// 那些任务会在 Platform 上一直卡着，而 Cleaner 这边看起来一切正常。
+    ///
+    /// ⚠️ 未接入 Platform 时它恒为空、<see cref="PlatformAuthorizationViewModel.ShowSection"/>
+    ///    恒为 false ⇒ 界面上【一个像素都不会多】。
+    /// </summary>
+    public PlatformAuthorizationViewModel PlatformAuthorization { get; }
 
     /// <summary>
     /// 外壳（顶部命令栏 / 辅助面板 / 状态栏）的视图模型。
@@ -440,13 +471,33 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         (IsScanning ? 1 : 0) + (IsHashing ? 1 : 0) + (IsBackfillingMetadata ? 1 : 0);
 
     /// <summary>
+    /// 还有几条外部任务在等用户点头（Stage 6-C）。
+    ///
+    /// ⚠️ 它和 <see cref="RunningTaskCount"/> 是**两回事**：
+    ///    待授权任务【没有在跑】—— 它停在那里等一个决定。
+    ///    把它算进「正在跑的任务数」会让用户以为程序正在动他的文件。
+    /// </summary>
+    public int AwaitingTaskCount => PlatformAuthorization.AwaitingCount;
+
+    /// <summary>
     /// 顶栏「后台任务」入口上的字。
     ///
     /// 空闲时就是一个点（需求 §25.29 要的「安静」），有任务时带上个数。
     /// 刻意【不】写「后台任务」四个字：那是一个常年挂着的入口，
     /// 写着名字就等于在主界面上多留了一块内容。
+    ///
+    /// ⚠️ 有待授权任务时**必须**把这件事说出来（Stage 6-C）：
+    ///    那是一个【需要用户做点什么】的状态，而入口平时只是一个安静的小点 ——
+    ///    不显示出来，用户永远不会知道有人在等他批准，任务就会一直卡着。
+    ///    用「待授权」而不是「已完成」这类词，是因为它确实还没执行。
     /// </summary>
-    public string TaskEntryText => RunningTaskCount == 0 ? "●" : $"● {RunningTaskCount}";
+    public string TaskEntryText => (RunningTaskCount, AwaitingTaskCount) switch
+    {
+        (0, 0) => "●",
+        (0, var awaiting) => $"● 待授权 {awaiting}",
+        (var running, 0) => $"● {running}",
+        (var running, var awaiting) => $"● {running} · 待授权 {awaiting}",
+    };
 
     /// <summary>
     /// 刚刚完成的任务的短提示（「扫描完成」之类）。
@@ -1936,6 +1987,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _disposed = true;
 
         Duplicates.PropertyChanged -= OnDuplicatesPropertyChanged;
+        PlatformAuthorization.PropertyChanged -= OnPlatformAuthorizationPropertyChanged;
+        Shell.PropertyChanged -= OnShellPropertyChanged;
+
+        // 待授权清单的订阅也要摘掉：它的变化通知可能来自接单循环的后台线程，
+        // 窗口已经关掉之后再去更新界面集合是没有意义的。
+        PlatformAuthorization.Dispose();
 
         try
         {
@@ -1983,6 +2040,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(HasActiveTask));
         OnPropertyChanged(nameof(RunningTaskCount));
+        OnPropertyChanged(nameof(AwaitingTaskCount));
         OnPropertyChanged(nameof(TaskEntryText));
         OnPropertyChanged(nameof(StatusBarText));
         OnPropertyChanged(nameof(StatusBarDetailText));
@@ -2083,6 +2141,37 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         if (e.PropertyName is nameof(DuplicateViewModel.CanCancelCleanup))
         {
             OnPropertyChanged(nameof(CanCancelCleanup));
+        }
+    }
+
+    /// <summary>
+    /// 待授权清单的条数变了 ⇒ 顶栏那个入口的徽标要跟着变。
+    ///
+    /// ⚠️ 只盯 <c>AwaitingCount</c> 一个属性：它是「还有几条在等」这件事的
+    ///    唯一权威值，其余（ShowSection / StatusText…）界面自己绑着，
+    ///    不需要从这里再转一手。
+    /// </summary>
+    private void OnPlatformAuthorizationPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(PlatformAuthorizationViewModel.AwaitingCount))
+        {
+            OnPropertyChanged(nameof(AwaitingTaskCount));
+            OnPropertyChanged(nameof(TaskEntryText));
+        }
+    }
+
+    /// <summary>
+    /// 外壳状态变化。
+    ///
+    /// 目前只关心一件事：**后台任务面板被打开了** —— 那一刻把待授权清单重读一遍。
+    /// 理由见构造函数里的长注释（事件可能早于订阅发生）。
+    /// </summary>
+    private void OnShellPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(ShellViewModel.IsTaskCenterOpen)
+            && Shell.IsTaskCenterOpen)
+        {
+            PlatformAuthorization.Refresh();
         }
     }
 
