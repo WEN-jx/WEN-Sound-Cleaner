@@ -1,0 +1,106 @@
+<Window x:Class="WENSoundCleaner.App.PackageCleanupResultWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d"
+        Title="音效包删除结果"
+        Width="860" Height="580"
+        MinWidth="640" MinHeight="420"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False">
+
+    <!--
+        ============================================================
+        删除结果
+        ============================================================
+        这里报的是【实际结果】，不是确认窗口上那份【理论值】。
+        两者一定会有出入（文件被占用、目录已经被人删了……），
+        所以绝不能把确认窗口上的数字直接当成结果报给用户。
+
+        跳过和失败【都要带上原因】—— 悄悄少删几个包比报错更糟。
+    -->
+
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0"
+                   x:Name="ResultHeadlineText"
+                   FontSize="16"
+                   FontWeight="SemiBold"
+                   TextWrapping="Wrap" />
+
+        <TextBlock Grid.Row="1"
+                   x:Name="ResultSummaryText"
+                   Margin="0,8,0,0"
+                   TextWrapping="Wrap" />
+
+        <Border Grid.Row="2"
+                BorderBrush="#DDDDDD"
+                BorderThickness="1"
+                Padding="8"
+                Margin="0,12,0,0">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <ItemsControl x:Name="ResultItemsControl">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border BorderBrush="#EEEEEE" BorderThickness="0,0,0,1" Padding="0,6">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <TextBlock Grid.Column="0"
+                                               Text="{Binding OutcomeText}"
+                                               Width="52"
+                                               VerticalAlignment="Top"
+                                               FontWeight="SemiBold" />
+
+                                    <StackPanel Grid.Column="1">
+                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                                        <TextBlock Text="{Binding FullPath}"
+                                                   FontSize="11"
+                                                   Foreground="#666666"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   ToolTip="{Binding FullPath}" />
+                                        <TextBlock Text="{Binding Reason}"
+                                                   FontSize="11"
+                                                   Foreground="#A05000"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,2,0,0" />
+                                    </StackPanel>
+
+                                    <TextBlock Grid.Column="2"
+                                               Text="{Binding DetailText}"
+                                               FontSize="11"
+                                               Foreground="#666666"
+                                               VerticalAlignment="Top"
+                                               Margin="8,2,0,0" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </Border>
+
+        <StackPanel Grid.Row="3"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Right"
+                    Margin="0,14,0,0">
+            <Button x:Name="CloseResultButton"
+                    Content="关闭"
+                    Padding="18,6"
+                    IsDefault="True"
+                    IsCancel="True"
+                    Click="CloseButton_Click" />
+        </StackPanel>
+    </Grid>
+</Window>

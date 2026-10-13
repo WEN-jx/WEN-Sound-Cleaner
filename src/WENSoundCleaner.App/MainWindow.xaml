@@ -1,0 +1,1660 @@
+﻿<Window x:Class="WENSoundCleaner.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:local="clr-namespace:WENSoundCleaner.App"
+        mc:Ignorable="d"
+        Title="WEN Sound Cleaner"
+        Height="920" Width="1500"
+        MinHeight="560" MinWidth="820"
+        Background="{DynamicResource AudioToolBackgroundBrush}"
+        WindowStartupLocation="CenterScreen">
+
+    <!--
+        ============================================================
+        【本文件里没有业务逻辑】
+        ============================================================
+        它只做四件事：
+          1. 把「一级工作区 / 辅助面板 / 后台任务 / 状态栏」摆出来；
+          2. 把顶栏上的点击转成一个视图模型调用；
+          3. 弹窗、调系统外壳、写剪贴板；
+          4. 处理 Esc 与「点击外部关闭」这两种【输入】规则。
+
+        ============================================================
+        【Stage 9.6 工作区重构：为什么整个版面换掉了】
+        ============================================================
+        上一版是「左边一列常驻音频库 + 中间 TabControl + 下面常驻
+        『扫描 / Hash』三根进度条」。问题不是不好看，而是【权重错了】：
+
+          · 音频库那一列占 290px，永远在那儿，哪怕用户今天只想比较两个包；
+          · 三根进度条占掉整个底部，三个任务都不跑的时候，屏幕上就是
+            三行「空闲」+ 三根一动不动的条 —— 一大块地方什么信息都没有；
+          · 「音效包重复清理」和「精确重复」被塞进 TabControl 里，
+            和「文件列表」平级 —— 但它们根本不是一回事：
+            前两个是【真正干活的地方】，后一个是【辅助查看工具】。
+
+        这一版按「视觉权重」重新排：
+
+          一级（主工作区）   音效包重复清理 / 精确重复
+                             —— 顶栏左侧的分段按钮，占满整个主区域
+          二级（辅助面板）   音效库 / 文件列表
+                             —— 顶栏右侧入口，【按需】从左右滑出的浮层
+          三级（低频工具）   空文件夹
+                             —— 藏在「⋯ 更多」里
+          四级（后台信息）   扫描 / Hash / 补读
+                             —— 顶栏右上角一个 ●，不跑任务时几乎看不见
+
+        ============================================================
+        【为什么辅助面板是「浮层」而不是「常驻栏」】
+        ============================================================
+        需求 §25.25 / §25.26 要求「主工作区永远是视觉主体」，
+        「窗口小的时候辅助面板应该覆盖在主工作区上方，而不是把它挤扁」。
+
+        做成浮层一次满足这两条，而且顺手满足了第三条：
+        「关闭后主工作区应该恢复完整宽度」——它压根就没被压窄过，
+        所以「恢复」是自动成立的，不需要记一个「之前的宽度」再去还原。
+
+        ============================================================
+        【本文件里没有任何删除文件的调用】
+        ============================================================
+        整个程序里唯一通向「动文件」的入口，是「精确重复」页上的
+        「执行清理」（送回收站）和「音效包重复清理」页上的
+        「删除整个音效包」（整个目录送回收站）。
+        两个都要经过只读计划 + 用户亲手确认，而且都能撤销。
+
+        ⚠️ 本文件里【没有】永久删除、移动、重命名的入口。
+    -->
+
+    <!--
+        ============================================================
+        ⚠️⚠️ 第 11 行为什么写 DynamicResource 而不是 StaticResource
+        ============================================================
+        Window 的 Background 是【根元素自己的属性】，
+        而主题是在下面的 <Window.Resources> 里合并的 —— 那是【属性元素】。
+
+        XAML 解析顺序是：根元素的【所有属性】先处理完，
+        再去处理它的属性元素（Window.Resources）。也就是说 Background
+        赋值的那一刻，Window.Resources 还是个空字典，
+        StaticResource 查不到 AudioToolBackgroundBrush，直接抛：
+
+            无法找到名为"AudioToolBackgroundBrush"的资源。
+
+        这个异常发生在 MainWindow.InitializeComponent()，
+        意味着【窗口连构造函数都跑不完】—— 软件根本打不开。
+
+        DynamicResource 是延迟解析：真正取笔刷要等到渲染，
+        那时 Window.Resources 早就填好了，所以能查到。
+
+        子元素（比如下面的根 Grid）不受影响 —— 它们查资源时
+        会往上走，Window.Resources 属于祖先作用域，StaticResource 正常。
+
+        这个坑是 UI 测试抓出来的，不是人工 review 出来的：
+        它只在【运行时】炸，编译期一切正常（0 警告 0 错误）。
+    -->
+
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <!--
+                    ⚠️ 必须在这里再合并一次主题，不能只靠 App.xaml。
+
+                    原因：一个 Window 是【自己的资源作用域根】。
+                    App.xaml 里的合并只在 Application.Resources 里生效，
+                    而界面测试是在一条自建的 STA 线程上直接 new MainWindow() 的 ——
+                    那时候没有 Application 实例，Application.Resources 是空的，
+                    所有 {StaticResource AudioTool...} 都会在 Show() 的那一刻
+                    抛「找不到资源」。
+
+                    这不是假设：MergeWindow.xaml 和 Stage9View.xaml
+                    都是各自合并的，原因一样。
+
+                    ⚠️⚠️ 但「在这里合并」还不够，根元素【自己的属性】
+                    仍然查不到这里的东西 —— 见下面第 11 行的说明。
+                -->
+                <ResourceDictionary Source="Themes/AudioToolTheme.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <BooleanToVisibilityConverter x:Key="BoolToVis" />
+
+            <!--
+                一级工作区的分段按钮：选中态。
+
+                ⚠️ 「选中」这件事依赖具体的绑定路径，所以它写在页面里，
+                   不写进主题 —— 主题里塞进视图模型的属性名就是不该有的耦合。
+
+                ⚠️ 两个按钮各一个 Style，因为一个 Style 只能绑一个属性。
+                   看起来重复，但比写一个「Tag 里存属性名」的转换器可靠得多
+                   （后者写错了是运行期才报错的东西）。
+            -->
+            <Style x:Key="PackageWorkspaceButtonStyle"
+                   TargetType="Button"
+                   BasedOn="{StaticResource AudioToolSegmentButton}">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding Shell.IsPackageWorkspaceActive}" Value="True">
+                        <Setter Property="Background" Value="{StaticResource AudioToolAccentSoftBrush}" />
+                        <Setter Property="BorderBrush" Value="{StaticResource AudioToolAccentBorderBrush}" />
+                        <Setter Property="Foreground" Value="{StaticResource AudioToolTextBrush}" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+
+            <Style x:Key="DuplicateWorkspaceButtonStyle"
+                   TargetType="Button"
+                   BasedOn="{StaticResource AudioToolSegmentButton}">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding Shell.IsDuplicateWorkspaceActive}" Value="True">
+                        <Setter Property="Background" Value="{StaticResource AudioToolAccentSoftBrush}" />
+                        <Setter Property="BorderBrush" Value="{StaticResource AudioToolAccentBorderBrush}" />
+                        <Setter Property="Foreground" Value="{StaticResource AudioToolTextBrush}" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+
+            <!--
+                顶栏入口的「打开中」状态：音效库 / 文件列表 / ⋯ / ● 各自一个。
+                同样是为了让主题不认识视图模型。
+            -->
+            <Style x:Key="LibraryEntryButtonStyle"
+                   TargetType="Button"
+                   BasedOn="{StaticResource AudioToolNavButton}">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding Shell.IsLibraryPanelOpen}" Value="True">
+                        <Setter Property="Background" Value="{StaticResource AudioToolHoverBrush}" />
+                        <Setter Property="Foreground" Value="{StaticResource AudioToolTextBrush}" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+
+            <Style x:Key="FileListEntryButtonStyle"
+                   TargetType="Button"
+                   BasedOn="{StaticResource AudioToolNavButton}">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding Shell.IsFileListPanelOpen}" Value="True">
+                        <Setter Property="Background" Value="{StaticResource AudioToolHoverBrush}" />
+                        <Setter Property="Foreground" Value="{StaticResource AudioToolTextBrush}" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+
+            <Style x:Key="MoreEntryButtonStyle"
+                   TargetType="Button"
+                   BasedOn="{StaticResource AudioToolNavButton}">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding Shell.IsMoreMenuOpen}" Value="True">
+                        <Setter Property="Background" Value="{StaticResource AudioToolHoverBrush}" />
+                        <Setter Property="Foreground" Value="{StaticResource AudioToolTextBrush}" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+
+            <!--
+                「后台任务」入口。
+                空闲时它就是一个【压暗的小点】；有任务在跑才变成强调色。
+                这是需求 §25.29 想要的那个「安静的空闲画面」——
+                用户什么都不做的时候，屏幕上不该有一块一直在动的东西。
+            -->
+            <Style x:Key="TaskEntryButtonStyle"
+                   TargetType="Button"
+                   BasedOn="{StaticResource AudioToolTaskButton}">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding HasActiveTask}" Value="True">
+                        <Setter Property="Foreground" Value="{StaticResource AudioToolAccentBrush}" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding Shell.IsTaskCenterOpen}" Value="True">
+                        <Setter Property="Background" Value="{StaticResource AudioToolHoverBrush}" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+
+            <!--
+                浮层的「淡入」。
+
+                ⚠️ 这里【只有】一个 160ms 的透明度动画，而且只有【打开】方向。
+                    · 没有位移、没有缩放、没有回弹、没有循环 ——
+                      需求 §十七 / §25.27 明确禁止「弹跳 / 缩放 / 回弹 / 无限动画 /
+                      呼吸 / 流光」，一个都不许有；
+                    · 关闭方向不做动画是刻意的：面板的 Visibility 一变成
+                      Collapsed 就立刻离开了视觉树，动画根本播不出来。
+                      与其为了 120ms 的淡出把「关闭 = 不在树里」这个
+                      干净的、可断言的状态搞乱，不如关得干脆一点。
+            -->
+            <Style x:Key="FadeInPanelStyle" TargetType="Border" BasedOn="{StaticResource AudioToolPanel}">
+                <Setter Property="Opacity" Value="0" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding Shell.IsLibraryPanelOpen}" Value="True">
+                        <DataTrigger.EnterActions>
+                            <BeginStoryboard>
+                                <Storyboard>
+                                    <DoubleAnimation Storyboard.TargetProperty="Opacity"
+                                                     To="1"
+                                                     Duration="0:0:0.16" />
+                                </Storyboard>
+                            </BeginStoryboard>
+                        </DataTrigger.EnterActions>
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+
+            <Style x:Key="FadeInFileListPanelStyle" TargetType="Border" BasedOn="{StaticResource AudioToolPanel}">
+                <Setter Property="Opacity" Value="0" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding Shell.IsFileListPanelOpen}" Value="True">
+                        <DataTrigger.EnterActions>
+                            <BeginStoryboard>
+                                <Storyboard>
+                                    <DoubleAnimation Storyboard.TargetProperty="Opacity"
+                                                     To="1"
+                                                     Duration="0:0:0.16" />
+                                </Storyboard>
+                            </BeginStoryboard>
+                        </DataTrigger.EnterActions>
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+
+            <Style x:Key="FadeInTaskCenterStyle" TargetType="Border" BasedOn="{StaticResource AudioToolPanel}">
+                <Setter Property="Opacity" Value="0" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding Shell.IsTaskCenterOpen}" Value="True">
+                        <DataTrigger.EnterActions>
+                            <BeginStoryboard>
+                                <Storyboard>
+                                    <DoubleAnimation Storyboard.TargetProperty="Opacity"
+                                                     To="1"
+                                                     Duration="0:0:0.16" />
+                                </Storyboard>
+                            </BeginStoryboard>
+                        </DataTrigger.EnterActions>
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+
+            <Style x:Key="FadeInMenuStyle" TargetType="Border" BasedOn="{StaticResource AudioToolMenu}">
+                <Setter Property="Opacity" Value="0" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding Shell.IsMoreMenuOpen}" Value="True">
+                        <DataTrigger.EnterActions>
+                            <BeginStoryboard>
+                                <Storyboard>
+                                    <DoubleAnimation Storyboard.TargetProperty="Opacity"
+                                                     To="1"
+                                                     Duration="0:0:0.14" />
+                                </Storyboard>
+                            </BeginStoryboard>
+                        </DataTrigger.EnterActions>
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+
+            <Style x:Key="FadeInToolPageStyle" TargetType="Border" BasedOn="{StaticResource AudioToolPanel}">
+                <Setter Property="Opacity" Value="0" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding Shell.IsEmptyFolderToolOpen}" Value="True">
+                        <DataTrigger.EnterActions>
+                            <BeginStoryboard>
+                                <Storyboard>
+                                    <DoubleAnimation Storyboard.TargetProperty="Opacity"
+                                                     To="1"
+                                                     Duration="0:0:0.16" />
+                                </Storyboard>
+                            </BeginStoryboard>
+                        </DataTrigger.EnterActions>
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </ResourceDictionary>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <!-- 顶栏：一级工作区 + 辅助入口 -->
+            <RowDefinition Height="Auto" />
+            <!-- 启动变动检测横幅（阶段 6）。默认 Collapsed ⇒ 高度 0，不占位。 -->
+            <RowDefinition Height="Auto" />
+            <!-- 主工作区（辅助面板浮在它上面） -->
+            <RowDefinition Height="*" />
+            <!-- 状态栏：一句话，平时就是「空闲」 -->
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- ============================================================
+             顶栏
+             ============================================================ -->
+        <Border Grid.Row="0"
+                Background="{StaticResource AudioToolRaisedBrush}"
+                BorderBrush="{StaticResource AudioToolBorderBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="14,0">
+            <Grid Height="48">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <!-- 标识：很小，因为用户打开软件不是来看 logo 的 -->
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Width="10" Height="10" CornerRadius="3"
+                            Background="{StaticResource AudioToolAccentBrush}"
+                            VerticalAlignment="Center" />
+                    <TextBlock Text="WEN Sound Cleaner"
+                               Style="{StaticResource AudioToolBodyText}"
+                               FontWeight="SemiBold"
+                               Margin="9,0,0,0"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+
+                <!--
+                    一级工作区。这两个才是「真正干活的地方」。
+                    ⚠️ Content 必须是【纯字符串】：界面测试靠按钮文字
+                       来确认入口存在，换成 StackPanel 之后文字就取不到了。
+                -->
+                <StackPanel Grid.Column="1"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Center"
+                            Margin="26,0,0,0">
+                    <Button x:Name="NavPackageWorkspaceButton"
+                            Content="音效包重复清理"
+                            Tag="0"
+                            Style="{StaticResource PackageWorkspaceButtonStyle}"
+                            Click="WorkspaceButton_Click" />
+
+                    <Button x:Name="NavDuplicateWorkspaceButton"
+                            Content="精确重复"
+                            Tag="1"
+                            Style="{StaticResource DuplicateWorkspaceButtonStyle}"
+                            Margin="4,0,0,0"
+                            Click="WorkspaceButton_Click" />
+                </StackPanel>
+
+                <!--
+                    辅助入口。顺序刻意是「先内容后系统」：
+                    音效库 / 文件列表 是内容，⋯ 是工具，● 是系统状态。
+                -->
+                <StackPanel Grid.Column="3"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Center">
+                    <Button x:Name="NavLibraryButton"
+                            Content="音效库"
+                            Style="{StaticResource LibraryEntryButtonStyle}"
+                            Click="LibraryPanelButton_Click" />
+
+                    <Button x:Name="NavFileListButton"
+                            Content="文件列表"
+                            Style="{StaticResource FileListEntryButtonStyle}"
+                            Margin="2,0,0,0"
+                            Click="FileListPanelButton_Click" />
+
+                    <Border Width="1"
+                            Background="{StaticResource AudioToolBorderBrush}"
+                            Margin="8,10"
+                            VerticalAlignment="Stretch" />
+
+                    <Button x:Name="NavMoreButton"
+                            Content="⋯"
+                            Style="{StaticResource MoreEntryButtonStyle}"
+                            ToolTip="更多工具"
+                            Click="MoreMenuButton_Click" />
+
+                    <Button x:Name="NavTaskButton"
+                            Content="{Binding TaskEntryText}"
+                            Style="{StaticResource TaskEntryButtonStyle}"
+                            ToolTip="后台任务（扫描 / Hash / 补读）"
+                            Margin="2,0,0,0"
+                            Click="TaskCenterButton_Click" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- ============================================================
+             启动变动检测横幅（阶段 6）
+             ============================================================
+             ⚠️ 默认【Collapsed】—— 没有变化要报告时它完全不占位，
+                所以现有布局（以及那些「对比两张界面快照」的测试）一点都不会变。
+
+             它只讲【变化项】：哪个库新增 / 消失了哪些顶层条目、哪个库无法确认。
+             绝不复述整个音效库，也【绝不】提供「一键清理」之类的危险入口 ——
+             要不要处理、怎么处理，由用户自己决定。
+        -->
+        <Border Grid.Row="1"
+                x:Name="LibraryChangeBanner"
+                Background="{StaticResource AudioToolRaisedBrush}"
+                BorderBrush="{StaticResource AudioToolAccentBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="14,8"
+                Visibility="{Binding HasLibraryChangeNotice, Converter={StaticResource BoolToVis}}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock Grid.Column="0"
+                           Text="音效库有变化"
+                           Style="{StaticResource AudioToolBodyText}"
+                           FontWeight="SemiBold"
+                           VerticalAlignment="Center" />
+
+                <TextBlock Grid.Column="1"
+                           x:Name="LibraryChangeBannerText"
+                           Text="{Binding LibraryChangeNotice}"
+                           Style="{StaticResource AudioToolBodyText}"
+                           TextWrapping="Wrap"
+                           Margin="10,0,10,0"
+                           VerticalAlignment="Center" />
+
+                <Button Grid.Column="2"
+                        x:Name="DismissLibraryChangeButton"
+                        Content="知道了"
+                        Style="{StaticResource MoreEntryButtonStyle}"
+                        Click="DismissLibraryChangeBanner_Click" />
+            </Grid>
+        </Border>
+
+        <!-- ============================================================
+             主工作区 + 浮在它上面的辅助面板
+             ============================================================ -->
+        <Grid Grid.Row="2" x:Name="MainAreaGrid">
+
+            <!--
+                一级工作区的宿主。
+
+                ⚠️ 它【还是】一个 TabControl，只是把页签头完全去掉了
+                   （见 AudioToolWorkspaceTabs 模板）。
+
+                为什么不干脆换成 ContentControl：
+                  现有测试靠 FindFirst<TabControl>() 和
+                  tabControl.Items[i].Header 来切页 / 校验顺序，
+                  换成 ContentControl 会把这些守卫悄悄废掉 ——
+                  而它们守的正是「两个工作区都真的能被打开」这件事。
+
+                ⚠️ SelectedIndex 双向绑到 Shell.ActiveWorkspaceIndex：
+                   顶栏的分段按钮改视图模型，这里跟着换页；
+                   测试直接改 SelectedIndex 也能反向同步回去。
+            -->
+            <TabControl x:Name="MainTabControl"
+                        Style="{StaticResource AudioToolWorkspaceTabs}"
+                        SelectedIndex="{Binding Shell.ActiveWorkspaceIndex, Mode=TwoWay}">
+
+                <!-- ============ 工作区 1：音效包重复清理（文件夹级） ============ -->
+                <TabItem Header="音效包重复清理">
+                    <local:Stage9View DataContext="{Binding Stage9}" />
+                </TabItem>
+
+                <!-- ============ 工作区 2：精确重复（文件级） ============ -->
+                <TabItem Header="精确重复">
+                    <Grid Margin="10">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <!--
+                            ============================================================
+                            摘要卡（Stage 9.6 新增）
+                            ============================================================
+                            需求 §五：精确重复应该有自己的摘要卡。
+
+                            它是这一页的【入口结论】：先告诉用户「一共有多少、
+                            能省多少」，再让他决定要不要往下看。
+
+                            三个数字和 SummaryText 同源（都来自 Core 的一条聚合查询），
+                            不会出现卡片和标题对不上的情况。
+                        -->
+                        <Border Grid.Row="0" Style="{StaticResource AudioToolCard}" Padding="16,14">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                    <TextBlock Text="精确重复"
+                                               Style="{StaticResource AudioToolPageTitleText}" />
+                                    <TextBlock Text="{Binding Duplicates.SummaryText}"
+                                               Style="{StaticResource AudioToolBodyText}"
+                                               Margin="0,6,0,0"
+                                               TextWrapping="Wrap" />
+                                    <TextBlock Text="{Binding Duplicates.SummaryDetailText}"
+                                               Style="{StaticResource AudioToolMutedText}"
+                                               Margin="0,4,0,0"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="1"
+                                            Orientation="Horizontal"
+                                            VerticalAlignment="Center"
+                                            Margin="24,0,0,0">
+                                    <StackPanel MinWidth="96" Margin="0,0,18,0">
+                                        <TextBlock Text="{Binding Duplicates.SummaryGroupCountText}"
+                                                   Style="{StaticResource AudioToolStatNumberText}" />
+                                        <TextBlock Text="重复组"
+                                                   Style="{StaticResource AudioToolStatLabelText}" />
+                                    </StackPanel>
+
+                                    <StackPanel MinWidth="96" Margin="0,0,18,0">
+                                        <TextBlock Text="{Binding Duplicates.SummaryFileCountText}"
+                                                   Style="{StaticResource AudioToolStatNumberText}" />
+                                        <TextBlock Text="重复文件"
+                                                   Style="{StaticResource AudioToolStatLabelText}" />
+                                    </StackPanel>
+
+                                    <StackPanel MinWidth="96">
+                                        <TextBlock Text="{Binding Duplicates.SummaryRecoverableText}"
+                                                   Style="{StaticResource AudioToolStatNumberText}" />
+                                        <TextBlock Text="理论可释放"
+                                                   Style="{StaticResource AudioToolStatLabelText}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- 工具条：刷新 + 每页组数 + 翻页 -->
+                        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,12,0,10">
+                            <Button x:Name="RefreshDuplicatesButton"
+                                    Content="重新统计"
+                                    Style="{StaticResource AudioToolButton}"
+                                    IsEnabled="{Binding Duplicates.CanNavigate}"
+                                    Click="RefreshDuplicatesButton_Click" />
+
+                            <TextBlock Text="每页组数"
+                                       Style="{StaticResource AudioToolSecondaryText}"
+                                       VerticalAlignment="Center"
+                                       Margin="16,0,6,0" />
+                            <ComboBox x:Name="DuplicatePageSizeComboBox"
+                                      Width="80"
+                                      Style="{StaticResource AudioToolComboBox}"
+                                      IsEnabled="{Binding Duplicates.CanNavigate}"
+                                      ItemsSource="{Binding Duplicates.PageSizeOptions}"
+                                      SelectedItem="{Binding Duplicates.PageSize, Mode=TwoWay}"
+                                      SelectionChanged="DuplicatePageSizeComboBox_SelectionChanged" />
+
+                            <Button Content="首页" Style="{StaticResource AudioToolButton}" Margin="16,0,0,0"
+                                    IsEnabled="{Binding Duplicates.CanNavigate}"
+                                    Click="FirstDuplicatePageButton_Click" />
+                            <Button Content="上一页" Style="{StaticResource AudioToolButton}" Margin="6,0,0,0"
+                                    IsEnabled="{Binding Duplicates.CanNavigate}"
+                                    Click="PreviousDuplicatePageButton_Click" />
+                            <Button Content="下一页" Style="{StaticResource AudioToolButton}" Margin="6,0,0,0"
+                                    IsEnabled="{Binding Duplicates.CanNavigate}"
+                                    Click="NextDuplicatePageButton_Click" />
+                            <Button Content="末页" Style="{StaticResource AudioToolButton}" Margin="6,0,0,0"
+                                    IsEnabled="{Binding Duplicates.CanNavigate}"
+                                    Click="LastDuplicatePageButton_Click" />
+
+                            <TextBlock Text="{Binding Duplicates.PageText}"
+                                       Style="{StaticResource AudioToolStatusText}"
+                                       Margin="12,0,0,0" />
+                        </StackPanel>
+
+                        <Grid Grid.Row="2">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" MinWidth="360" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="460" MinWidth="340" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- ============ 左：清理 / 撤销 / 重复组列表 ============ -->
+                            <Grid Grid.Column="0">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+
+                                <!--
+                                    ============================================================
+                                    清理（Stage 7）
+                                    ============================================================
+                                    这是整个程序里唯一通向「动文件」的入口。
+
+                                    按钮的可用性绑定在 CanRunCleanup 上，它的条件是：
+                                      · 用户至少标记了一组「保留」（Duplicates.CanCleanup）
+                                      · 当前没有扫描 / Hash 在跑
+                                    一组都没选的时候按钮是灰的 —— 不给用户「点一下试试」的机会。
+
+                                    点下去之后并不是马上删东西，而是先算一份只读的清理计划，
+                                    再由 MainWindow 弹出确认窗口，最后一步必须由用户亲手按下
+                                    「发送到回收站」。中途取消的话，磁盘上一切照旧。
+
+                                    ⚠️ 进度条【必须】显式写 Mode=OneWay（原因见后台任务面板里
+                                       扫描进度条上的长注释）。
+                                -->
+                                <Border Grid.Row="0" Style="{StaticResource AudioToolInnerCard}" Padding="10">
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button x:Name="ExecuteCleanupButton"
+                                                    Content="执行清理"
+                                                    Style="{StaticResource AudioToolButton}"
+                                                    IsEnabled="{Binding CanRunCleanup}"
+                                                    Click="ExecuteCleanupButton_Click" />
+                                            <Button x:Name="CancelCleanupButton"
+                                                    Content="取消清理"
+                                                    Style="{StaticResource AudioToolButton}"
+                                                    Margin="6,0,0,0"
+                                                    IsEnabled="{Binding CanCancelCleanup}"
+                                                    Click="CancelCleanupButton_Click" />
+                                            <TextBlock Text="{Binding Duplicates.CleanupStatusText}"
+                                                       Style="{StaticResource AudioToolStatusText}"
+                                                       Margin="12,0,0,0"
+                                                       TextWrapping="Wrap" />
+                                        </StackPanel>
+
+                                        <ProgressBar Margin="0,8,0,0"
+                                                     Style="{StaticResource AudioToolProgressBar}"
+                                                     Minimum="0" Maximum="100"
+                                                     Visibility="{Binding Duplicates.CleanupRunning, Converter={StaticResource BoolToVis}}"
+                                                     Value="{Binding Duplicates.CleanupProgressValue, Mode=OneWay}"
+                                                     IsIndeterminate="{Binding Duplicates.CleanupProgressIndeterminate, Mode=OneWay}" />
+
+                                        <TextBlock Text="{Binding Duplicates.CleanupProgressText}"
+                                                   Style="{StaticResource AudioToolStatusText}"
+                                                   Margin="0,4,0,0"
+                                                   TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!--
+                                    ============================================================
+                                    撤销 / 恢复（Stage 8）
+                                    ============================================================
+                                    这一块只解决一个问题：把【Stage 7 送进回收站】的文件捞回来。
+
+                                    它为什么必须存在，而不是让用户自己去资源管理器还原：
+                                    用户在资源管理器里还原，数据库里那条 Files 记录会永远停在
+                                    DELETED —— 程序从此以为那个文件不在磁盘上，重复检测也会少算一份。
+                                    走这里的撤销，恢复成功之后状态会改回 ACTIVE，
+                                    重复组会自动重新出现（走的是 Stage 5 那条 SQL，不是界面自己造的）。
+
+                                    【故意做得很小】：只有一个下拉框 + 两个按钮。
+                                    没有时间线、没有筛选、没有搜索、没有统计。
+
+                                    候选来源【只有 Operations 表】，绝不扫描 33 万条 Files 记录。
+
+                                    两个进度绑定同样必须显式写 Mode=OneWay
+                                    （ValueProperty / IsChecked 这类属性默认是 TwoWay，
+                                    而视图模型上的 setter 是私有的，运行时会直接崩）。
+                                -->
+                                <Border Grid.Row="1" Style="{StaticResource AudioToolInnerCard}" Padding="10" Margin="0,8,0,8">
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="撤销上一次清理"
+                                                       Style="{StaticResource AudioToolBodyText}"
+                                                       FontWeight="SemiBold"
+                                                       VerticalAlignment="Center" />
+
+                                            <ComboBox x:Name="RestoreBatchComboBox"
+                                                      Width="300"
+                                                      Style="{StaticResource AudioToolComboBox}"
+                                                      Margin="10,0,0,0"
+                                                      IsEnabled="{Binding Restore.CanRefresh}"
+                                                      ItemsSource="{Binding Restore.Batches}"
+                                                      SelectedItem="{Binding Restore.SelectedBatch, Mode=TwoWay}">
+                                                <ComboBox.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <TextBlock Text="{Binding SummaryText}"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   ToolTip="{Binding BatchIdText}" />
+                                                    </DataTemplate>
+                                                </ComboBox.ItemTemplate>
+                                            </ComboBox>
+
+                                            <Button x:Name="RefreshRestoreBatchesButton"
+                                                    Content="刷新"
+                                                    Style="{StaticResource AudioToolButton}"
+                                                    Margin="6,0,0,0"
+                                                    IsEnabled="{Binding Restore.CanRefresh}"
+                                                    Click="RefreshRestoreBatchesButton_Click" />
+
+                                            <Button x:Name="RestoreFilesButton"
+                                                    Content="恢复文件…"
+                                                    Style="{StaticResource AudioToolButton}"
+                                                    Margin="6,0,0,0"
+                                                    IsEnabled="{Binding Restore.CanRestore}"
+                                                    Click="RestoreFilesButton_Click" />
+
+                                            <Button x:Name="CancelRestoreButton"
+                                                    Content="取消恢复"
+                                                    Style="{StaticResource AudioToolButton}"
+                                                    Margin="6,0,0,0"
+                                                    IsEnabled="{Binding Restore.CanCancel}"
+                                                    Click="CancelRestoreButton_Click" />
+                                        </StackPanel>
+
+                                        <TextBlock Text="{Binding Restore.StatusText}"
+                                                   Style="{StaticResource AudioToolStatusText}"
+                                                   Margin="0,8,0,0"
+                                                   TextWrapping="Wrap" />
+
+                                        <ProgressBar Margin="0,8,0,0"
+                                                     Style="{StaticResource AudioToolProgressBar}"
+                                                     Minimum="0" Maximum="100"
+                                                     Visibility="{Binding Restore.RestoreRunning, Converter={StaticResource BoolToVis}}"
+                                                     Value="{Binding Restore.ProgressValue, Mode=OneWay}"
+                                                     IsIndeterminate="{Binding Restore.ProgressIndeterminate, Mode=OneWay}" />
+
+                                        <TextBlock Text="{Binding Restore.ProgressText}"
+                                                   Style="{StaticResource AudioToolStatusText}"
+                                                   Margin="0,4,0,0"
+                                                   TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- 重复组列表（4 列，界面测试钉住了列数） -->
+                                <DataGrid x:Name="DuplicateGroupDataGrid"
+                                          Grid.Row="2"
+                                          Style="{StaticResource AudioToolDataGrid}"
+                                          MinHeight="140"
+                                          ItemsSource="{Binding Duplicates.Groups}"
+                                          SelectedItem="{Binding Duplicates.SelectedGroup, Mode=TwoWay}"
+                                          SelectionChanged="DuplicateGroupDataGrid_SelectionChanged"
+                                          AutoGenerateColumns="False"
+                                          IsReadOnly="True"
+                                          CanUserAddRows="False"
+                                          EnableRowVirtualization="True"
+                                          VirtualizingPanel.IsVirtualizing="True"
+                                          VirtualizingPanel.VirtualizationMode="Recycling">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="份数 / 单文件大小" Binding="{Binding CopyCountText}" Width="2*" />
+                                        <DataGridTextColumn Header="本组总大小" Binding="{Binding TotalSizeText}" Width="120" />
+                                        <DataGridTextColumn Header="可释放" Binding="{Binding WastedText}" Width="100" />
+                                        <DataGridTextColumn Header="SHA-256" Binding="{Binding ShortHash}" Width="2*" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </Grid>
+
+                            <!-- ============ 右：组内文件（含「保留」）+ 文件详情 ============ -->
+                            <Grid Grid.Column="2">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" MinHeight="120" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" MinHeight="140" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <TextBlock Grid.Row="0"
+                                           Text="{Binding Duplicates.GroupHeaderText}"
+                                           Style="{StaticResource AudioToolBodyText}"
+                                           FontWeight="SemiBold"
+                                           TextTrimming="CharacterEllipsis"
+                                           ToolTip="{Binding Duplicates.GroupHeaderText}" />
+
+                                <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,8,0,8">
+                                    <Button x:Name="ClearGroupKeepButton"
+                                            Content="取消本组保留"
+                                            Style="{StaticResource AudioToolButton}"
+                                            IsEnabled="{Binding Duplicates.HasKeepInCurrentGroup}"
+                                            Click="ClearGroupKeepButton_Click" />
+                                    <Button x:Name="ClearAllKeepsButton"
+                                            Content="清除全部选择"
+                                            Style="{StaticResource AudioToolButton}"
+                                            Margin="6,0,0,0"
+                                            IsEnabled="{Binding Duplicates.HasAnyKeep}"
+                                            Click="ClearAllKeepsButton_Click" />
+                                </StackPanel>
+
+                                <!--
+                                    组内文件列表。
+
+                                    「保留」这一列是 Stage 6 的核心操作：一个组最多只能选一份。
+                                    这里用的是单选框，但【没有】设 GroupName ——
+                                    WPF 自己的单选分组在不同单元格里并不可靠，
+                                    真正保证「同组最多一个」的是视图模型里的选择表
+                                    （DuplicateViewModel.OnGroupFilePropertyChanged）。
+                                    这样界面只是「显示状态 + 发出点击」，规则只有一个地方定义。
+
+                                    注意用词：这里是「保留」，不是「待删除」。
+                                    本阶段没有任何删除计划。
+
+                                    ============================================================
+                                    【为什么这里必须写 RelativeSource】
+                                    ============================================================
+                                    直觉上应该写 IsChecked="{Binding IsKept, Mode=TwoWay}"，
+                                    但那样写【在 DataGrid 单元格里根本不工作】：
+
+                                    绑定本身是好的（Status=Active，DataItem 就是那一行），
+                                    可是用户点一下单选框、IsChecked 变成 true 之后，
+                                    源对象的 IsKept 依然是 false —— 值根本没有回写。
+
+                                    这不是猜的。用同一份 DataTemplate 做过对照实验：
+                                      · 放进 ItemsControl  → 正常回写
+                                      · 放进 DataGrid      → 不回写
+                                      · 换成 TextBox       → 正常回写（TextBox 自己会推源）
+                                      · 用显式 Source / RelativeSource → 正常回写
+
+                                    也就是说：DataGrid 单元格里「靠继承的 DataContext 解析源」
+                                    的 TwoWay 绑定，对 ToggleButton 系控件不回写。
+                                    而且它【不会报任何错】—— 界面看起来完全正常，
+                                    只是用户的选择永远传不到视图模型，功能静静地失效。
+
+                                    所以这里改成显式声明源：从单元格往上找到所在行，
+                                    再用行上的 DataContext（也就是那一行的 DuplicateFileRow）。
+                                    这条路径是实测能稳定回写的。
+
+                                    这个坑由 Stage 6 的运行时流程测试兜底
+                                    （DuplicateRuntimeWalkthroughTests 真的去点这个单选框）。
+                                -->
+                                <DataGrid x:Name="GroupFileDataGrid"
+                                          Grid.Row="2"
+                                          Style="{StaticResource AudioToolDataGrid}"
+                                          ItemsSource="{Binding Duplicates.GroupFiles}"
+                                          SelectedItem="{Binding Duplicates.SelectedGroupFile, Mode=TwoWay}"
+                                          AutoGenerateColumns="False"
+                                          CanUserAddRows="False"
+                                          EnableRowVirtualization="True"
+                                          VirtualizingPanel.IsVirtualizing="True"
+                                          VirtualizingPanel.VirtualizationMode="Recycling">
+                                    <DataGrid.Columns>
+                                        <DataGridTemplateColumn Header="保留" Width="64">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <RadioButton Content="保留"
+                                                                 Style="{StaticResource AudioToolRadioButton}"
+                                                                 IsChecked="{Binding DataContext.IsKept,
+                                                                                     Mode=TwoWay,
+                                                                                     RelativeSource={RelativeSource FindAncestor,
+                                                                                                                 AncestorType=DataGridRow}}"
+                                                                 HorizontalAlignment="Center"
+                                                                 VerticalAlignment="Center" />
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+
+                                        <DataGridTextColumn Header="文件名" Binding="{Binding Filename}" Width="2*" IsReadOnly="True">
+                                            <DataGridTextColumn.ElementStyle>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                                                    <Setter Property="ToolTip" Value="{Binding Filename}" />
+                                                </Style>
+                                            </DataGridTextColumn.ElementStyle>
+                                        </DataGridTextColumn>
+
+                                        <DataGridTextColumn Header="大小" Binding="{Binding SizeText}" Width="90" IsReadOnly="True" />
+                                        <DataGridTextColumn Header="修改时间" Binding="{Binding ModifiedText}" Width="140" IsReadOnly="True" />
+                                        <DataGridTextColumn Header="状态" Binding="{Binding Status}" Width="90" IsReadOnly="True" />
+
+                                        <!-- 完整路径：列表里视觉截断，鼠标悬停看全文 -->
+                                        <DataGridTextColumn Header="完整路径" Binding="{Binding FullPath}" Width="3*" IsReadOnly="True">
+                                            <DataGridTextColumn.ElementStyle>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                                                    <Setter Property="ToolTip" Value="{Binding FullPath}" />
+                                                </Style>
+                                            </DataGridTextColumn.ElementStyle>
+                                        </DataGridTextColumn>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+
+                                <StackPanel Grid.Row="3" Margin="0,6,0,0">
+                                    <TextBlock Text="{Binding Duplicates.KeepSummaryText}"
+                                               Style="{StaticResource AudioToolStatusText}"
+                                               TextWrapping="Wrap" />
+                                    <TextBlock Text="{Binding Duplicates.GroupNoteText}"
+                                               Style="{StaticResource AudioToolStatusText}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,2,0,0" />
+                                </StackPanel>
+
+                                <TextBlock Grid.Row="4"
+                                           Text="{Binding Duplicates.DetailHeaderText}"
+                                           Style="{StaticResource AudioToolBodyText}"
+                                           FontWeight="SemiBold"
+                                           Margin="0,12,0,6"
+                                           TextTrimming="CharacterEllipsis"
+                                           ToolTip="{Binding Duplicates.DetailHeaderText}" />
+
+                                <!--
+                                    文件详情（Metadata Inspector）。
+
+                                    数据库里为 NULL 的字段显示成「—」，绝不猜测。
+                                    尤其是「格式」：即使扩展名是 .wav，只要数据库里
+                                    没有解析出格式，也显示「—」。
+                                -->
+                                <Border Grid.Row="5" Style="{StaticResource AudioToolSunkenCard}" Padding="10">
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                        <ItemsControl x:Name="FileDetailsItemsControl"
+                                                      ItemsSource="{Binding Duplicates.FileDetails}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Grid Margin="0,3">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="86" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Grid.Column="0"
+                                                                   Text="{Binding Label}"
+                                                                   Style="{StaticResource AudioToolMutedText}" />
+                                                        <TextBlock Grid.Column="1"
+                                                                   Text="{Binding Value}"
+                                                                   Style="{StaticResource AudioToolBodyText}"
+                                                                   TextWrapping="Wrap"
+                                                                   ToolTip="{Binding Value}" />
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+                                </Border>
+
+                                <!-- 对选中文件的操作：只读，绝不修改任何东西 -->
+                                <StackPanel Grid.Row="6" Orientation="Horizontal" Margin="0,10,0,0">
+                                    <Button x:Name="OpenGroupFileFolderButton"
+                                            Content="打开所在文件夹"
+                                            Style="{StaticResource AudioToolButton}"
+                                            IsEnabled="{Binding Duplicates.HasSelectedGroupFile}"
+                                            Click="OpenGroupFileFolderButton_Click" />
+                                    <Button x:Name="CopyGroupFilePathButton"
+                                            Content="复制完整路径"
+                                            Style="{StaticResource AudioToolButton}"
+                                            Margin="6,0,0,0"
+                                            IsEnabled="{Binding Duplicates.HasSelectedGroupFile}"
+                                            Click="CopyGroupFilePathButton_Click" />
+                                </StackPanel>
+                            </Grid>
+                        </Grid>
+                    </Grid>
+                </TabItem>
+            </TabControl>
+
+            <!--
+                ============================================================
+                轻量菜单的「点外面就关掉」遮罩
+                ============================================================
+                它只覆盖主工作区，【不】覆盖顶栏 —— 因为顶栏上那些入口
+                必须一直能点（用户想直接切到另一个面板时，不该被菜单挡住）。
+
+                Background="Transparent" 在 WPF 里是【可命中的】
+                （null 才是不可命中的），所以它能接住点击。
+            -->
+            <Border x:Name="MenuScrim"
+                    Background="Transparent"
+                    Visibility="{Binding Shell.IsMoreMenuOpen, Converter={StaticResource BoolToVis}}"
+                    MouseLeftButtonDown="MenuScrim_MouseLeftButtonDown" />
+
+            <!--
+                ============================================================
+                辅助面板 1：音效库（二级 · 从左侧浮出）
+                ============================================================
+                ⚠️ 它是【浮层】，不是常驻左栏。
+                   需求 §25.25 要求「主工作区永远是视觉主体」，
+                   §25.26 要求「小窗口时覆盖而不是挤扁」——
+                   做成浮层两条一次满足，而且「关闭后恢复完整宽度」自动成立。
+
+                ⚠️ 它【不】因为点击外部而关闭（需求 §25.21：大面板不靠点外部关），
+                   也【不】因为鼠标移开而关闭（§25.19）。
+                   关掉它只有三条路：×、再点一次顶栏的「音效库」、Esc。
+            -->
+            <Border x:Name="LibraryPanel"
+                    Style="{StaticResource FadeInPanelStyle}"
+                    HorizontalAlignment="Left"
+                    Width="{Binding Shell.LibraryPanelWidth}"
+                    Visibility="{Binding Shell.IsLibraryPanelOpen, Converter={StaticResource BoolToVis}}">
+                <DockPanel Margin="14,12,14,12">
+
+                    <Grid DockPanel.Dock="Top" Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0"
+                                   x:Name="LibraryPanelTitleText"
+                                   Text="{Binding Shell.LibraryPanelTitle}"
+                                   Style="{StaticResource AudioToolPanelTitleText}"
+                                   ToolTip="{Binding Shell.LibraryPanelTitle}" />
+                        <Button Grid.Column="1"
+                                x:Name="LibraryPanelCloseButton"
+                                Content="✕"
+                                Style="{StaticResource AudioToolIconButton}"
+                                ToolTip="关闭（Esc）"
+                                Click="LibraryPanelCloseButton_Click" />
+                    </Grid>
+
+                    <Button DockPanel.Dock="Top"
+                            x:Name="AddLibraryButton"
+                            Content="添加音频库…"
+                            Style="{StaticResource AudioToolButton}"
+                            HorizontalAlignment="Left"
+                            IsEnabled="{Binding CanAddLibrary}"
+                            Click="AddLibraryButton_Click" />
+
+                    <TextBlock DockPanel.Dock="Bottom"
+                               Text="{Binding LibrarySummaryText}"
+                               Style="{StaticResource AudioToolStatusText}"
+                               Margin="0,10,0,0"
+                               TextWrapping="Wrap" />
+
+                    <!--
+                        音频库列表。
+                        需求 §六：默认只显示「图标 + 名称 + 文件数量」，
+                        完整路径 / Hash 状态 / 数据库信息要点开才看。
+
+                        这里用 ListBox 的项模板：名称一行、路径一行（muted、截断）。
+                        路径本来就在 ToolTip 里，所以「想看的时候看得到」这条也满足。
+                    -->
+                    <ListBox x:Name="LibraryListBox"
+                             Style="{StaticResource AudioToolListBox}"
+                             Margin="0,12,0,0"
+                             ItemsSource="{Binding Libraries}"
+                             SelectedItem="{Binding SelectedLibrary, Mode=TwoWay}"
+                             SelectionChanged="LibraryListBox_SelectionChanged">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Margin="4,4">
+                                    <TextBlock Text="{Binding Name}"
+                                               Style="{StaticResource AudioToolBodyText}"
+                                               FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding RootPath}"
+                                               Style="{StaticResource AudioToolMutedText}"
+                                               FontSize="11"
+                                               Margin="0,2,0,0"
+                                               TextTrimming="CharacterEllipsis"
+                                               ToolTip="{Binding RootPath}" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+
+            <!--
+                ============================================================
+                辅助面板 2：文件列表（二级 · 从右侧浮出）
+                ============================================================
+                ⚠️ 它是【二级辅助工具】，不该和主工作区抢视觉权重，
+                   所以它不再是主界面上的一个页签（需求 §八）。
+
+                ⚠️ 标题是【带上下文】的（需求 §25.5）：例如
+                   「A 独有 · 18 个文件」。一个永远写「文件列表」的标题
+                   等于没说 —— 用户看到 18 行文件却不知道这 18 个是什么。
+            -->
+            <Border x:Name="FileListPanel"
+                    Style="{StaticResource FadeInFileListPanelStyle}"
+                    HorizontalAlignment="Right"
+                    Width="{Binding Shell.FileListPanelWidth}"
+                    Visibility="{Binding Shell.IsFileListPanelOpen, Converter={StaticResource BoolToVis}}">
+                <DockPanel Margin="14,12,14,12">
+
+                    <Grid DockPanel.Dock="Top" Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0"
+                                   x:Name="FileListPanelTitleText"
+                                   Text="{Binding Shell.FileListPanelTitle}"
+                                   Style="{StaticResource AudioToolPanelTitleText}"
+                                   ToolTip="{Binding Shell.FileListPanelTitle}" />
+                        <Button Grid.Column="1"
+                                x:Name="FileListPanelCloseButton"
+                                Content="✕"
+                                Style="{StaticResource AudioToolIconButton}"
+                                ToolTip="关闭（Esc）"
+                                Click="FileListPanelCloseButton_Click" />
+                    </Grid>
+
+                    <!-- 筛选栏 -->
+                    <Grid DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBox Grid.Column="0"
+                                 x:Name="FileFilterTextBox"
+                                 Style="{StaticResource AudioToolTextBox}"
+                                 Text="{Binding FileFilterText, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip="按文件名包含筛选" />
+
+                        <Button Grid.Column="1"
+                                Content="查询"
+                                Style="{StaticResource AudioToolButton}"
+                                Margin="8,0,0,0"
+                                Click="ApplyFilterButton_Click" />
+                    </Grid>
+
+                    <Grid DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock Grid.Column="0"
+                                   Text="状态"
+                                   Style="{StaticResource AudioToolSecondaryText}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,8,0" />
+                        <ComboBox Grid.Column="1"
+                                  Style="{StaticResource AudioToolComboBox}"
+                                  ItemsSource="{Binding StatusOptions}"
+                                  SelectedItem="{Binding FileStatusFilter, Mode=TwoWay}" />
+                        <ComboBox Grid.Column="2"
+                                  Width="84"
+                                  Style="{StaticResource AudioToolComboBox}"
+                                  Margin="8,0,0,0"
+                                  ItemsSource="{Binding PageSizeOptions}"
+                                  SelectedItem="{Binding FilePageSize, Mode=TwoWay}"
+                                  ToolTip="每页条数" />
+                    </Grid>
+
+                    <!--
+                        单文件移动（V1.6 Step 3）：选一行 → 选目标文件夹 → 确认。
+
+                        ⚠️ 目标文件夹必须在【当前音频库】里面。跨库 / 跨盘 / 目标已有
+                           同名文件都会被 Core 拒绝，而且拒绝的理由会原样显示出来 ——
+                           按钮可用不代表这一搬一定成。
+                    -->
+                    <Grid DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock Grid.Column="0"
+                                   Text="{Binding MoveStatusText}"
+                                   Style="{StaticResource AudioToolMutedText}"
+                                   VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis"
+                                   ToolTip="{Binding MoveStatusText}"
+                                   Margin="0,0,8,0" />
+
+                        <Button Grid.Column="1"
+                                x:Name="MoveFileButton"
+                                Content="移动到…"
+                                Style="{StaticResource AudioToolButton}"
+                                IsEnabled="{Binding CanMoveSelectedFile}"
+                                ToolTip="把选中的那个文件搬到本音频库里的另一个文件夹"
+                                Click="MoveFileButton_Click" />
+                    </Grid>
+
+                    <!-- 翻页栏 -->
+                    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,10,0,0">
+                        <Button Content="首页" Style="{StaticResource AudioToolButton}" Click="FirstPageButton_Click" />
+                        <Button Content="上一页" Style="{StaticResource AudioToolButton}" Margin="6,0,0,0" Click="PreviousPageButton_Click" />
+                        <Button Content="下一页" Style="{StaticResource AudioToolButton}" Margin="6,0,0,0" Click="NextPageButton_Click" />
+                        <Button Content="末页" Style="{StaticResource AudioToolButton}" Margin="6,0,0,0" Click="LastPageButton_Click" />
+                        <TextBlock Text="{Binding FilePageText}"
+                                   Style="{StaticResource AudioToolStatusText}"
+                                   Margin="12,0,0,0" />
+                    </StackPanel>
+
+                    <!-- 列表本体：开启虚拟化，且只放一页数据 -->
+                    <DataGrid x:Name="FileDataGrid"
+                              Style="{StaticResource AudioToolDataGrid}"
+                              ItemsSource="{Binding FileRows}"
+                              AutoGenerateColumns="False"
+                              IsReadOnly="True"
+                              CanUserAddRows="False"
+                              SelectionMode="Single"
+                              SelectionUnit="FullRow"
+                              SelectionChanged="FileDataGrid_SelectionChanged"
+                              EnableRowVirtualization="True"
+                              EnableColumnVirtualization="True"
+                              VirtualizingPanel.IsVirtualizing="True"
+                              VirtualizingPanel.VirtualizationMode="Recycling">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="文件名" Binding="{Binding Filename}" Width="2*" />
+                            <DataGridTextColumn Header="类型" Binding="{Binding Extension}" Width="60" />
+                            <DataGridTextColumn Header="大小" Binding="{Binding SizeText}" Width="90" />
+                            <DataGridTextColumn Header="修改时间"
+                                                Binding="{Binding ModifiedTime, StringFormat='yyyy-MM-dd HH:mm:ss'}"
+                                                Width="150" />
+                            <DataGridTextColumn Header="状态" Binding="{Binding Status}" Width="100" />
+                            <DataGridTextColumn Header="完整路径" Binding="{Binding FullPath}" Width="3*">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                                        <Setter Property="ToolTip" Value="{Binding FullPath}" />
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </Border>
+
+            <!--
+                ============================================================
+                后台任务（四级 · 系统状态）
+                ============================================================
+                扫描 / Hash / 补读三件事合并到这里。
+
+                ⚠️ 它【默认完全隐藏】。三个任务都不跑的时候，顶栏上
+                   只剩一个压暗的小点 —— 主界面上不该有一块
+                   一直在动、却什么信息都没有的区域（需求 §十一–§十六）。
+
+                ⚠️ 任务完成时【绝不】自动打开这个面板（需求 §25.14）：
+                   用户正在别处工作的时候，一个自己弹出来的面板
+                   比什么都不做更烦人。他真想看细节，自己点那个 ●。
+            -->
+            <Border x:Name="TaskCenterPanel"
+                    Style="{StaticResource FadeInTaskCenterStyle}"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Top"
+                    Width="440"
+                    Margin="0,8,12,0"
+                    Visibility="{Binding Shell.IsTaskCenterOpen, Converter={StaticResource BoolToVis}}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="620">
+                    <StackPanel Margin="16,14,16,14">
+
+                        <Grid Margin="0,0,0,14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="后台任务"
+                                           Style="{StaticResource AudioToolPanelTitleText}" />
+                                <TextBlock Text="扫描 / Hash / 补读。都不跑的时候这里会自动收起。"
+                                           Style="{StaticResource AudioToolMutedText}"
+                                           Margin="0,4,0,0"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    x:Name="TaskCenterCloseButton"
+                                    Content="✕"
+                                    Style="{StaticResource AudioToolIconButton}"
+                                    ToolTip="关闭（Esc）"
+                                    Click="TaskCenterCloseButton_Click" />
+                        </Grid>
+
+                        <!-- ============ 扫描 ============ -->
+                        <TextBlock Text="扫描"
+                                   Style="{StaticResource AudioToolSectionLabelText}" />
+                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                            <Button x:Name="StartScanButton"
+                                    Content="开始扫描"
+                                    Style="{StaticResource AudioToolButton}"
+                                    IsEnabled="{Binding CanStartScan}"
+                                    Click="StartScanButton_Click" />
+                            <Button x:Name="PauseScanButton"
+                                    Content="暂停"
+                                    Style="{StaticResource AudioToolButton}"
+                                    Margin="6,0,0,0"
+                                    IsEnabled="{Binding CanPauseScan}"
+                                    Click="PauseScanButton_Click" />
+                            <Button x:Name="ResumeScanButton"
+                                    Content="继续"
+                                    Style="{StaticResource AudioToolButton}"
+                                    Margin="6,0,0,0"
+                                    IsEnabled="{Binding CanResumeScan}"
+                                    Click="ResumeScanButton_Click" />
+                            <Button x:Name="CancelScanButton"
+                                    Content="取消"
+                                    Style="{StaticResource AudioToolButton}"
+                                    Margin="6,0,0,0"
+                                    IsEnabled="{Binding CanCancelScan}"
+                                    Click="CancelScanButton_Click" />
+                        </StackPanel>
+
+                        <Grid Margin="0,10,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="状态" Style="{StaticResource AudioToolStatusText}"
+                                       Margin="0,0,8,0" MinWidth="34" />
+                            <TextBlock Grid.Column="1" Text="{Binding ScanStatusText}"
+                                       Style="{StaticResource AudioToolBodyText}" TextWrapping="Wrap" />
+                        </Grid>
+
+                        <Grid Margin="0,4,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="数量" Style="{StaticResource AudioToolStatusText}"
+                                       Margin="0,0,8,0" MinWidth="34" />
+                            <TextBlock Grid.Column="1" Text="{Binding ScannedCountText}"
+                                       Style="{StaticResource AudioToolBodyText}" />
+                        </Grid>
+
+                        <Grid Margin="0,4,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="错误" Style="{StaticResource AudioToolStatusText}"
+                                       Margin="0,0,8,0" MinWidth="34" />
+                            <TextBlock Grid.Column="1" Text="{Binding ErrorCountText}"
+                                       Style="{StaticResource AudioToolBodyText}" />
+                        </Grid>
+
+                        <Grid Margin="0,4,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="当前" Style="{StaticResource AudioToolStatusText}"
+                                       Margin="0,0,8,0" MinWidth="34" />
+                            <TextBlock Grid.Column="1" Text="{Binding CurrentFileText}"
+                                       Style="{StaticResource AudioToolBodyText}"
+                                       TextTrimming="CharacterEllipsis"
+                                       ToolTip="{Binding CurrentFileText}" />
+                        </Grid>
+
+                        <!--
+                            ⚠️ 这里【必须】显式写 Mode=OneWay。
+
+                            ProgressBar.Value 来自 RangeBase.ValueProperty，它在注册时带了
+                            BindsTwoWayByDefault —— 也就是说只写 {Binding ScanProgressValue}
+                            时 WPF 会按【双向】去绑定，然后发现 ViewModel 上的属性是
+                            private set（对外只读），直接抛 InvalidOperationException，
+                            窗口 Show() 的瞬间整个程序就崩了。
+
+                            而编译期完全看不出来：XAML 的绑定路径是运行期才解析的字符串。
+
+                            进度条本来就只需要「单向显示进度」，所以正确的做法是
+                            在这里声明 OneWay，而不是为了迁就 WPF 的默认值去给
+                            ViewModel 加一个谁都不该调用的公开 setter。
+                        -->
+                        <ProgressBar Margin="0,8,0,0"
+                                     Style="{StaticResource AudioToolProgressBar}"
+                                     Minimum="0" Maximum="100"
+                                     Value="{Binding ScanProgressValue, Mode=OneWay}"
+                                     IsIndeterminate="{Binding ScanProgressIndeterminate, Mode=OneWay}" />
+
+                        <TextBlock Text="{Binding ScanResultText}"
+                                   Style="{StaticResource AudioToolStatusText}"
+                                   Margin="0,8,0,0"
+                                   TextWrapping="Wrap" />
+
+                        <Border Height="1" Background="{StaticResource AudioToolBorderBrush}" Margin="0,16,0,16" />
+
+                        <!-- ============ Hash ============ -->
+                        <TextBlock Text="Hash"
+                                   Style="{StaticResource AudioToolSectionLabelText}" />
+                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                            <Button x:Name="StartHashButton"
+                                    Content="计算 Hash"
+                                    Style="{StaticResource AudioToolButton}"
+                                    IsEnabled="{Binding CanStartHash}"
+                                    Click="StartHashButton_Click" />
+                            <!--
+                                ⚠️ 「取消」是 V1.5 验收走查时补上的。
+                                    在那之前 Hash 一旦开跑就没有任何办法停下来 ——
+                                    扫描有「取消」、补读有「取消补读」，只有 Hash 没有，
+                                    而它恰恰是最慢的那个（一个库十几万个文件要读几十 GB）。
+                                    会话本来就支持 Cancel()，缺的只是一个入口。
+                            -->
+                            <Button x:Name="CancelHashButton"
+                                    Content="取消"
+                                    Style="{StaticResource AudioToolButton}"
+                                    Margin="6,0,0,0"
+                                    IsEnabled="{Binding CanCancelHash}"
+                                    Click="CancelHashButton_Click" />
+                        </StackPanel>
+
+                        <Grid Margin="0,10,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="状态" Style="{StaticResource AudioToolStatusText}"
+                                       Margin="0,0,8,0" MinWidth="34" />
+                            <TextBlock Grid.Column="1" Text="{Binding HashStatusText}"
+                                       Style="{StaticResource AudioToolBodyText}" TextWrapping="Wrap" />
+                        </Grid>
+
+                        <!-- 数量：和「扫描」那一块对齐，让三个任务看起来是同一类东西。 -->
+                        <Grid Margin="0,4,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="数量" Style="{StaticResource AudioToolStatusText}"
+                                       Margin="0,0,8,0" MinWidth="34" />
+                            <TextBlock Grid.Column="1" Text="{Binding HashedCountText}"
+                                       Style="{StaticResource AudioToolBodyText}" />
+                        </Grid>
+
+                        <!-- 同上：Value 默认双向，必须显式 OneWay。 -->
+                        <ProgressBar Margin="0,8,0,0"
+                                     Style="{StaticResource AudioToolProgressBar}"
+                                     Minimum="0" Maximum="100"
+                                     Value="{Binding HashProgressValue, Mode=OneWay}"
+                                     IsIndeterminate="{Binding HashProgressIndeterminate, Mode=OneWay}" />
+
+                        <TextBlock Text="{Binding HashResultText}"
+                                   Style="{StaticResource AudioToolStatusText}"
+                                   Margin="0,8,0,0"
+                                   TextWrapping="Wrap" />
+
+                        <Border Height="1" Background="{StaticResource AudioToolBorderBrush}" Margin="0,16,0,16" />
+
+                        <!--
+                            ============ 补读音频信息（Stage 9.1） ============
+
+                            它和「计算 Hash」并列，因为它们是同一类东西：
+                            都是「对已有文件做一次后台处理」，都需要用户主动触发。
+
+                            ⚠️ 为什么【必须】是一个按钮，不能自动跑：
+                            真实库 53.7 万个文件，实测要 1 小时（按目录顺序）
+                            到 5 小时（全随机）。自动开始的话，用户会突然发现
+                            磁盘一直在响却不知道是谁在动，而且会和正在做的事抢磁盘。
+
+                            它【只读文件头】，绝不重算 Hash —— 两者差几个数量级。
+                            界面上那些「—」就是等它跑完才会变成真实数字。
+                        -->
+                        <TextBlock Text="音频信息补读"
+                                   Style="{StaticResource AudioToolSectionLabelText}" />
+                        <TextBlock Text="读取时长 / 采样率 / 位深 / 声道 / 格式 / 比特率。只读文件头，不重算 Hash。"
+                                   Style="{StaticResource AudioToolMutedText}"
+                                   Margin="0,4,0,0"
+                                   TextWrapping="Wrap" />
+                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                            <Button x:Name="StartBackfillButton"
+                                    Content="补读音频信息"
+                                    Style="{StaticResource AudioToolButton}"
+                                    IsEnabled="{Binding CanStartMetadataBackfill}"
+                                    Click="StartBackfillButton_Click" />
+                            <Button x:Name="CancelBackfillButton"
+                                    Content="取消补读"
+                                    Style="{StaticResource AudioToolButton}"
+                                    Margin="6,0,0,0"
+                                    IsEnabled="{Binding CanCancelMetadataBackfill}"
+                                    Click="CancelBackfillButton_Click" />
+                        </StackPanel>
+
+                        <Grid Margin="0,10,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="状态" Style="{StaticResource AudioToolStatusText}"
+                                       Margin="0,0,8,0" MinWidth="34" />
+                            <TextBlock Grid.Column="1" Text="{Binding BackfillStatusText}"
+                                       Style="{StaticResource AudioToolBodyText}" TextWrapping="Wrap" />
+                        </Grid>
+
+                        <!--
+                            同样必须显式写 Mode=OneWay（原因见扫描进度条上的长注释）。
+                        -->
+                        <ProgressBar Margin="0,8,0,0"
+                                     Style="{StaticResource AudioToolProgressBar}"
+                                     Minimum="0" Maximum="100"
+                                     Value="{Binding BackfillProgressValue, Mode=OneWay}"
+                                     IsIndeterminate="{Binding BackfillProgressIndeterminate, Mode=OneWay}" />
+
+                        <TextBlock Text="{Binding BackfillResultText}"
+                                   Style="{StaticResource AudioToolStatusText}"
+                                   Margin="0,8,0,0"
+                                   TextWrapping="Wrap" />
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+
+            <!--
+                ============================================================
+                三级工具：空文件夹（整块主区域）
+                ============================================================
+                需求 §九 / §十：它藏在「⋯ 更多 → 工具」里，默认完全不可见。
+
+                ⚠️ 它打开时【覆盖主工作区】，关掉就回到原来那个一级工作区 ——
+                   绝不变成一条长期侧栏（需求 §25.11）。
+            -->
+            <Border x:Name="EmptyFolderToolPanel"
+                    Style="{StaticResource FadeInToolPageStyle}"
+                    Margin="10"
+                    Visibility="{Binding Shell.IsEmptyFolderToolOpen, Converter={StaticResource BoolToVis}}">
+                <DockPanel Margin="18,16,18,16">
+
+                    <Grid DockPanel.Dock="Top" Margin="0,0,0,16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="空文件夹"
+                                       Style="{StaticResource AudioToolPageTitleText}" />
+                            <TextBlock Text="工具 · 和音频扫描 / Hash / 重复判断完全无关"
+                                       Style="{StaticResource AudioToolMutedText}"
+                                       Margin="0,4,0,0" />
+                        </StackPanel>
+                        <Button Grid.Column="1"
+                                x:Name="EmptyFolderToolCloseButton"
+                                Content="✕"
+                                Style="{StaticResource AudioToolIconButton}"
+                                ToolTip="关闭（Esc）"
+                                Click="EmptyFolderToolCloseButton_Click" />
+                    </Grid>
+
+                    <local:EmptyFolderView DataContext="{Binding Stage9}" />
+                </DockPanel>
+            </Border>
+
+            <!--
+                ============================================================
+                轻量弹出菜单：⋯ 更多
+                ============================================================
+                需求 §25.12：默认关闭；点 ⋯ 打开；点外部 / Esc / 点菜单项
+                都立刻关闭（点菜单项是【立刻】关，不是等动作做完）。
+
+                ⚠️ 它【不】关掉已经打开的辅助面板：用户完全可能一边看着
+                   音效库列表，一边从菜单里打开空文件夹工具。
+
+                ⚠️ 这里只有两个真正的入口。
+                   「数据库状态 / 设置」需求里是「可以包含」，
+                   但本程序目前没有这两个功能 —— 不为了凑菜单造两个
+                   点了没反应的按钮，那比没有更糟。数据目录直接显示出来。
+            -->
+            <Border x:Name="MoreMenu"
+                    Style="{StaticResource FadeInMenuStyle}"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Top"
+                    Width="240"
+                    Margin="0,8,12,0"
+                    Padding="8"
+                    Visibility="{Binding Shell.IsMoreMenuOpen, Converter={StaticResource BoolToVis}}">
+                <StackPanel>
+                    <TextBlock Text="工具"
+                               Style="{StaticResource AudioToolSectionLabelText}"
+                               Margin="8,4,8,6" />
+
+                    <Button x:Name="MoreMenuEmptyFoldersButton"
+                            Content="空文件夹"
+                            Style="{StaticResource AudioToolMenuItem}"
+                            Click="MoreMenuEmptyFoldersButton_Click" />
+
+                    <Button x:Name="MoreMenuTaskCenterButton"
+                            Content="扫描状态"
+                            Style="{StaticResource AudioToolMenuItem}"
+                            Margin="0,2,0,0"
+                            Click="MoreMenuTaskCenterButton_Click" />
+
+                    <Border Height="1" Background="{StaticResource AudioToolBorderBrush}" Margin="8,10,8,10" />
+
+                    <TextBlock Text="数据目录"
+                               Style="{StaticResource AudioToolSectionLabelText}"
+                               Margin="8,0,8,4" />
+                    <TextBlock Text="{Binding DataPathText}"
+                               Style="{StaticResource AudioToolMutedText}"
+                               Margin="8,0,8,4"
+                               TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- ============================================================
+             状态栏
+             ============================================================
+             需求 §十一–§十四：空闲时就是「● 空闲」一句话；
+             有任务时显示目标 / 12,438 / 537,953 / 一根进度条；
+             完成后显示「扫描完成」几秒钟，然后自动回到「空闲」。
+
+             ⚠️ 进度条只在【有任务在跑】时才出现（ShowStatusBarProgress）。
+                一个 IsIndeterminate=True 的进度条即使没在扫描也会自己跑 ——
+                那正是上一版界面上「没有扫描也一直在动」的来源。
+        -->
+        <Border Grid.Row="3"
+                Background="{StaticResource AudioToolSunkenBrush}"
+                BorderBrush="{StaticResource AudioToolBorderBrush}"
+                BorderThickness="0,1,0,0"
+                Padding="14,0">
+            <Grid Height="30">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <Border Grid.Column="0"
+                        Width="7" Height="7"
+                        CornerRadius="3.5"
+                        VerticalAlignment="Center">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Background" Value="{StaticResource AudioToolOkBrush}" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasActiveTask}" Value="True">
+                                    <Setter Property="Background" Value="{StaticResource AudioToolAccentBrush}" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding HasTaskNotice}" Value="True">
+                                    <Setter Property="Background" Value="{StaticResource AudioToolOkBrush}" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                </Border>
+
+                <TextBlock Grid.Column="1"
+                           x:Name="ShellStatusText"
+                           Text="{Binding StatusBarText}"
+                           Style="{StaticResource AudioToolStatusText}"
+                           Foreground="{StaticResource AudioToolTextSecondaryBrush}"
+                           Margin="9,0,0,0" />
+
+                <StackPanel Grid.Column="2"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Center"
+                            Margin="14,0,0,0"
+                            Visibility="{Binding ShowStatusBarProgress, Converter={StaticResource BoolToVis}}">
+                    <ProgressBar x:Name="ShellStatusProgress"
+                                 Width="150"
+                                 Style="{StaticResource AudioToolProgressBar}"
+                                 Minimum="0" Maximum="100"
+                                 Value="{Binding StatusBarProgressValue, Mode=OneWay}"
+                                 IsIndeterminate="{Binding StatusBarProgressIndeterminate, Mode=OneWay}" />
+                    <TextBlock x:Name="ShellStatusDetailText"
+                               Text="{Binding StatusBarDetailText}"
+                               Style="{StaticResource AudioToolStatusText}"
+                               Margin="10,0,0,0"
+                               MaxWidth="520" />
+                </StackPanel>
+
+                <TextBlock Grid.Column="3"
+                           Text="{Binding VersionText}"
+                           Style="{StaticResource AudioToolStatusText}" />
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

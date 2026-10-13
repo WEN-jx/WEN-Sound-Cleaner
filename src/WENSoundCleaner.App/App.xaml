@@ -1,0 +1,56 @@
+﻿<Application x:Class="WENSoundCleaner.App.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:WENSoundCleaner.App"
+             ShutdownMode="OnExplicitShutdown">
+
+    <!--
+        ============================================================
+        【这里为什么没有 StartupUri】
+        ============================================================
+        默认模板会写 StartupUri="MainWindow.xaml"，意思是「启动时自动开这个窗口」。
+        但本程序的启动不止「开一个窗口」这一件事，还要：
+          1. 建服务、建视图模型；
+          2. 创建系统托盘图标；
+          3. 把托盘的四个菜单项接到真正的动作上；
+          4. 查一次「上次是不是有任务没跑完」，有的话弹恢复对话框。
+
+        这些必须在窗口出现【之前】或【同时】发生，否则用户会先看到一个
+        「点 × 就真的退出了」的窗口，然后托盘图标才慢悠悠地冒出来。
+        所以窗口由 App.OnStartup 亲手创建，不用 StartupUri。
+
+        ============================================================
+        【ShutdownMode = OnExplicitShutdown 是必须的】
+        ============================================================
+        默认值是 OnLastWindowClose —— 最后一个窗口一关，程序就退出。
+        而本功能的核心恰恰是「关掉窗口 ≠ 退出程序」，
+        所以必须改成「只有显式调用 Shutdown() 才退出」，
+        否则主窗口一隐藏/关闭，整个进程照样结束，托盘图标和后台任务一起没了。
+
+        代价是：这个模式下【必须】自己保证每条退出路径最后都调用了 Shutdown()，
+        否则进程会变成一个没有窗口、没有托盘的幽灵。
+        App.OnStartup 里对此有专门的处理（托盘起不来时退回「关闭 = 退出」）。
+    -->
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <!--
+                    ============================================================
+                    专业音频工具主题（深色）—— Stage 9.3
+                    ============================================================
+                    这里【只放键控样式】，一个隐式样式都没有。
+
+                    原因：本程序里只有「音效包重复清理」这一页（和它的合并窗口）
+                    是深色的，其余页面（精确重复 / 文件列表 / 撤销）仍然是浅色。
+                    只要这里混进一个隐式样式，它就会顺着 Application.Resources
+                    渗到每一个 Button / TextBox 上，把别的页面一起改掉 ——
+                    而且不会有任何编译错误，只会在界面上悄悄变形。
+
+                    所以想改哪个页面，就在那个页面里显式写
+                    Style="{StaticResource AudioTool...}"。
+                -->
+                <ResourceDictionary Source="Themes/AudioToolTheme.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

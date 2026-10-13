@@ -1,0 +1,146 @@
+<Window x:Class="WENSoundCleaner.App.CleanupConfirmWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d"
+        Title="确认清理"
+        Width="720" Height="560"
+        MinWidth="560" MinHeight="420"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False">
+
+    <Window.Resources>
+        <!-- WPF 自带的布尔→可见性转换器，不需要自己写一个 -->
+        <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+    </Window.Resources>
+
+    <!--
+        ============================================================
+        最后一道闸门
+        ============================================================
+        这个窗口上的三个数字全部来自【当前这一次的清理计划】，
+        不是整个数据库的「重复文件总数」。
+
+        按钮只有两个，而且右下角那个必须叫「发送到回收站」——
+        它的用词要和真实动作一致，绝不能写成「删除」或者「确定」，
+        否则用户按下去的时候并不知道自己要做什么。
+
+        本文件里没有业务逻辑，所有文案都由
+        CleanupConfirmViewModel 预先算好。
+    -->
+
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0"
+                   Text="即将把下面这些文件发送到 Windows 回收站"
+                   FontSize="16"
+                   FontWeight="SemiBold"
+                   TextWrapping="Wrap" />
+
+        <!-- 三个关键数字 -->
+        <Grid Grid.Row="1" Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <TextBlock Grid.Row="0" Grid.Column="0" Text="已选择保留的重复组" Width="150" Margin="0,0,8,4" />
+            <TextBlock Grid.Row="0" Grid.Column="1" x:Name="ConfirmGroupCountText"
+                       Text="{Binding GroupCountText}" Margin="0,0,0,4" FontWeight="SemiBold" />
+
+            <TextBlock Grid.Row="1" Grid.Column="0" Text="将发送到回收站的文件" Width="150" Margin="0,0,8,4" />
+            <TextBlock Grid.Row="1" Grid.Column="1" x:Name="ConfirmFileCountText"
+                       Text="{Binding FileCountText}" Margin="0,0,0,4" FontWeight="SemiBold" />
+
+            <TextBlock Grid.Row="2" Grid.Column="0" Text="理论释放空间" Width="150" Margin="0,0,8,0" />
+            <TextBlock Grid.Row="2" Grid.Column="1" x:Name="ConfirmTotalBytesText"
+                       Text="{Binding TotalBytesText}" FontWeight="SemiBold" />
+        </Grid>
+
+        <!-- 被跳过的组（有才显示） -->
+        <StackPanel Grid.Row="2" Margin="0,10,0,0">
+            <TextBlock Text="{Binding SkippedSummaryText}"
+                       Foreground="#A05000"
+                       TextWrapping="Wrap"
+                       Visibility="{Binding HasSkippedGroups, Converter={StaticResource BoolToVisibility}}" />
+            <ItemsControl ItemsSource="{Binding SkippedReasons}" Margin="0,4,0,0">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding}" FontSize="11" Foreground="#A05000" TextWrapping="Wrap" />
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+
+        <!-- 待处理文件预览 -->
+        <Border Grid.Row="3" BorderBrush="#DDDDDD" BorderThickness="1" Padding="8" Margin="0,12,0,0">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Bottom"
+                           x:Name="ConfirmPreviewNoteText"
+                           Text="{Binding PreviewNoteText}"
+                           FontSize="11"
+                           Foreground="Gray"
+                           Margin="0,6,0,0"
+                           TextWrapping="Wrap" />
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <ItemsControl x:Name="ConfirmPreviewItemsControl" ItemsSource="{Binding PreviewPaths}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding}"
+                                           FontSize="11"
+                                           TextTrimming="CharacterEllipsis"
+                                           ToolTip="{Binding}"
+                                           Margin="0,1" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
+
+        <TextBlock Grid.Row="4"
+                   x:Name="ConfirmWarningText"
+                   Text="{Binding WarningText}"
+                   Margin="0,12,0,0"
+                   Foreground="#A05000"
+                   TextWrapping="Wrap" />
+
+        <!--
+            按钮：取消在左，真正执行的在右，而且必须叫「发送到回收站」。
+
+            刻意【不】给确认按钮设 IsDefault ——
+            那会让「回车」直接执行清理。这个动作不可逆（本阶段没有撤销），
+            必须由用户用鼠标明确点一下。
+            Esc / 关闭窗口都算取消。
+        -->
+        <StackPanel Grid.Row="5"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Right"
+                    Margin="0,14,0,0">
+            <Button x:Name="CancelCleanupConfirmButton"
+                    Content="取消"
+                    Padding="18,6"
+                    IsCancel="True"
+                    Click="CancelButton_Click" />
+            <Button x:Name="ConfirmCleanupButton"
+                    Content="发送到回收站"
+                    Padding="18,6"
+                    Margin="10,0,0,0"
+                    Click="ConfirmButton_Click" />
+        </StackPanel>
+    </Grid>
+</Window>

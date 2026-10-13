@@ -1,0 +1,125 @@
+<Window x:Class="WENSoundCleaner.App.CleanupResultWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d"
+        Title="清理结果"
+        Width="820" Height="580"
+        MinWidth="620" MinHeight="420"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False">
+
+    <!--
+        ============================================================
+        清理结果
+        ============================================================
+        这里报的是【实际】结果，不是计划里的理论值：
+          · 成功数量 / 实际释放空间 —— 只算真的进了回收站的文件；
+          · 失败 —— 试过了，系统拒绝了（被占用 / 没权限）；
+          · 未执行 —— 试都没试（文件没了、内容变了）；
+          · 已取消 —— 还没轮到的，保持原状。
+        没成功的项全部列在下面，逐条给出原因。
+    -->
+
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0"
+                   x:Name="ResultHeadlineText"
+                   Text="{Binding HeadlineText}"
+                   FontSize="16"
+                   FontWeight="SemiBold"
+                   TextWrapping="Wrap" />
+
+        <Grid Grid.Row="1" Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <TextBlock Grid.Row="0" Grid.Column="0" Text="已发送到回收站" Width="150" Margin="0,0,8,4" />
+            <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Margin="0,0,0,4">
+                <TextBlock x:Name="ResultSucceededCountText" Text="{Binding SucceededCountText}" FontWeight="SemiBold" />
+                <TextBlock Text="　实际释放 " Foreground="Gray" />
+                <TextBlock x:Name="ResultSucceededBytesText" Text="{Binding SucceededBytesText}" FontWeight="SemiBold" />
+            </StackPanel>
+
+            <TextBlock Grid.Row="1" Grid.Column="0" Text="失败" Width="150" Margin="0,0,8,4" />
+            <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" Margin="0,0,0,4">
+                <TextBlock x:Name="ResultFailedCountText" Text="{Binding FailedCountText}" />
+                <TextBlock Text="　涉及 " Foreground="Gray" />
+                <TextBlock Text="{Binding FailedBytesText}" />
+            </StackPanel>
+
+            <TextBlock Grid.Row="2" Grid.Column="0" Text="未执行（状态已变化）" Width="150" Margin="0,0,8,4" />
+            <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Margin="0,0,0,4">
+                <TextBlock x:Name="ResultSkippedCountText" Text="{Binding SkippedCountText}" />
+                <TextBlock Text="　涉及 " Foreground="Gray" />
+                <TextBlock Text="{Binding SkippedBytesText}" />
+            </StackPanel>
+
+            <TextBlock Grid.Row="3" Grid.Column="1"
+                       x:Name="ResultCancelledText"
+                       Text="{Binding CancelledText}"
+                       Foreground="#A05000"
+                       TextWrapping="Wrap" />
+        </Grid>
+
+        <TextBlock Grid.Row="2"
+                   x:Name="ResultIssuesNoteText"
+                   Text="{Binding IssuesNoteText}"
+                   Margin="0,12,0,4"
+                   Foreground="Gray" />
+
+        <!-- 没成功的项：逐条给出原因 -->
+        <DataGrid Grid.Row="3"
+                  x:Name="CleanupIssueDataGrid"
+                  ItemsSource="{Binding Issues}"
+                  AutoGenerateColumns="False"
+                  IsReadOnly="True"
+                  CanUserAddRows="False"
+                  EnableRowVirtualization="True"
+                  VirtualizingPanel.IsVirtualizing="True"
+                  VirtualizingPanel.VirtualizationMode="Recycling"
+                  HeadersVisibility="Column"
+                  GridLinesVisibility="Horizontal">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="结果" Binding="{Binding OutcomeText}" Width="70" />
+                <DataGridTextColumn Header="文件名" Binding="{Binding Filename}" Width="2*" />
+                <DataGridTextColumn Header="原因" Binding="{Binding Reason}" Width="2*" />
+                <DataGridTextColumn Header="完整路径" Binding="{Binding FullPath}" Width="3*">
+                    <DataGridTextColumn.ElementStyle>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                            <Setter Property="ToolTip" Value="{Binding FullPath}" />
+                        </Style>
+                    </DataGridTextColumn.ElementStyle>
+                </DataGridTextColumn>
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <StackPanel Grid.Row="4" Margin="0,14,0,0">
+            <TextBlock Text="{Binding BatchIdText}" FontSize="11" Foreground="Gray" />
+            <Button x:Name="CloseCleanupResultButton"
+                    Content="关闭"
+                    Padding="18,6"
+                    Margin="0,8,0,0"
+                    HorizontalAlignment="Right"
+                    IsCancel="True"
+                    Click="CloseButton_Click" />
+        </StackPanel>
+    </Grid>
+</Window>

@@ -1,0 +1,42 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>WENSoundCleaner.Benchmarks</RootNamespace>
+    <AssemblyName>WENSoundCleaner.Benchmarks</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\WENSoundCleaner.Core\WENSoundCleaner.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      Stage 8 的规模验证需要造「和真实 Windows 一模一样」的 $I 字节，
+      才能让 RestoreService 真的解析出原始路径并配对 $R。
+
+      这里【链接】测试项目里那一个文件，而不是在基准程序里再写一份布局：
+      $I 的字段偏移、以及「字符数含不含结尾 NUL」这类细节，
+      已经被本机真实 dump 逐字节钉死在那个文件里了。
+      再抄一份，早晚会和真实格式走样 ——
+      而那种错误不会报错，只会让撤销悄悄失效。
+    -->
+    <Compile Include="..\..\tests\WENSoundCleaner.Tests\RecycleBinFixture.cs" Link="RecycleBinFixture.cs" />
+
+    <!--
+      收尾清理临时目录要用 RealDelete。
+
+      这台机器上 Directory.Delete(recursive: true) 不会真删除，
+      而是把整棵目录树搬进 Windows 回收站 —— 规模验证每次跑完反而让磁盘更满，
+      而且「删 1.5 万个文件」变成「搬 1.5 万个文件」，收尾要跑十分钟。
+      详见 RealDelete.cs 里的实测表。
+
+      同样用链接，不在基准里再抄一份。
+    -->
+    <Compile Include="..\..\tests\WENSoundCleaner.Tests\RealDelete.cs" Link="RealDelete.cs" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,89 @@
+<Window x:Class="WENSoundCleaner.App.EmptyFolderCleanupConfirmWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d"
+        Title="确认清理空文件夹"
+        Width="560" Height="340"
+        MinWidth="480" MinHeight="300"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False">
+
+    <!--
+        ============================================================
+        空文件夹清理的最后一道闸门
+        ============================================================
+        这个窗口刻意【很小、很简单】：空文件夹清理是一个独立的小功能，
+        不该长得像一个「大操作」。
+
+        但有两件事必须说清楚：
+          1. 删的是目录本身（它们本来就是空的，所以不会丢任何文件）；
+          2. 扫描的根目录和盘符根目录永远不会被删 —— 即使列表里有，也会被跳过。
+
+        和别处一致：确认按钮不设 IsDefault，Esc / 关窗都算取消。
+    -->
+
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0"
+                   Text="即将把下面这些【空文件夹】发送到回收站"
+                   FontSize="15"
+                   FontWeight="SemiBold"
+                   TextWrapping="Wrap" />
+
+        <Grid Grid.Row="1" Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <TextBlock Grid.Row="0" Grid.Column="0" Text="将清理的目录数" Width="130" Margin="0,0,8,4" />
+            <TextBlock Grid.Row="0" Grid.Column="1" x:Name="ConfirmEmptyFolderCountText"
+                       FontWeight="SemiBold" Margin="0,0,0,4" />
+
+            <TextBlock Grid.Row="1" Grid.Column="0" Text="扫描根目录" Width="130" Margin="0,0,8,0" />
+            <TextBlock Grid.Row="1" Grid.Column="1" x:Name="ConfirmEmptyFolderRootText"
+                       TextTrimming="CharacterEllipsis" />
+        </Grid>
+
+        <TextBlock Grid.Row="2"
+                   Margin="0,12,0,0"
+                   TextWrapping="Wrap"
+                   Text="这些目录里没有任何文件、也没有任何子目录，所以清理它们不会丢任何文件。&#x0a;它们同样会先进 Windows 回收站，需要时可以恢复回来。" />
+
+        <TextBlock Grid.Row="3"
+                   Margin="0,8,0,0"
+                   FontSize="11"
+                   Foreground="Gray"
+                   TextWrapping="Wrap"
+                   Text="扫描的根目录本身和盘符根目录（C:\ D:\ …）永远不会被删除 —— 即使它们出现在列表里，也会被跳过并说明原因。" />
+
+        <StackPanel Grid.Row="4"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Right"
+                    Margin="0,14,0,0">
+            <Button x:Name="CancelEmptyFolderCleanupButton"
+                    Content="取消"
+                    Padding="18,6"
+                    IsCancel="True"
+                    Click="CancelButton_Click" />
+            <Button x:Name="ConfirmEmptyFolderCleanupButton"
+                    Content="清理这些空文件夹"
+                    Padding="18,6"
+                    Margin="10,0,0,0"
+                    Click="ConfirmButton_Click" />
+        </StackPanel>
+    </Grid>
+</Window>

@@ -1,0 +1,409 @@
+================================================================================
+ WEN Sound Cleaner · 「音效包合并 A → B」行为实测（不改任何程序代码）
+================================================================================
+探针工作目录   : E:\Temp\merge-probe-runs\20261003-013917
+交互式会话     : True
+E: 回收站目录  : E:\$Recycle.Bin
+回收站里现有 $I : 154,567 个（改动前的基线）
+
+
+================================================================================
+ 场景 ①  A → B，【不勾】「合并完成后删除源音效包」（A 里有 conflict.wav）
+================================================================================
+
+[1] 库根目录：E:\Temp\merge-probe-runs\20261003-013917\a-nodelete-with-conflict\lib
+    Test_A（合并前）
+      ✅ 文件夹存在，里面有 3 个条目
+         [文件] conflict.wav   1068 B   SHA256=94b39fac94697960
+         [文件] only_A.wav   2092 B   SHA256=07899996d53f76b8
+         [文件] same.wav   1068 B   SHA256=106373604d618fe6
+    Test_B（合并前）
+      ✅ 文件夹存在，里面有 3 个条目
+         [文件] conflict.wav   1068 B   SHA256=f39ab3d0ae1f5ff2
+         [文件] only_B.wav   3116 B   SHA256=fcbf7c839c7b8ee3
+         [文件] same.wav   1068 B   SHA256=106373604d618fe6
+
+[2] 扫描 + Hash：新增 6 个文件，算了 6 个 Hash
+      Test_A\conflict.wav  1068 B  状态=ACTIVE  Hash=94B39FAC94697960
+      Test_A\only_A.wav  2092 B  状态=ACTIVE  Hash=07899996D53F76B8
+      Test_A\same.wav  1068 B  状态=ACTIVE  Hash=106373604D618FE6
+      Test_B\conflict.wav  1068 B  状态=ACTIVE  Hash=F39AB3D0AE1F5FF2
+      Test_B\only_B.wav  3116 B  状态=ACTIVE  Hash=FCBF7C839C7B8EE3
+      Test_B\same.wav  1068 B  状态=ACTIVE  Hash=106373604D618FE6
+
+[3] 两个包的差异（这一份数据就是界面「对比详情」的来源）
+    完全相同 : 1
+    A 独有   : 1
+    B 独有   : 1
+    内容冲突 : 1
+    关系结论 : 两个音效包存在交集，但并非完全包含
+
+[4] 合并窗口（预览）说了什么
+    将复制：1 个文件（2.04 KB）
+    将跳过：1 个文件（内容已经在目标音效包里，不需要重复复制）
+    内容冲突：1 个文件（同名但内容不同，合并不会动它们）
+    目标包独有（不需要动）：1 个文件
+    CanDeleteSource（能不能勾「删除源音效包」）: False
+    CanChangeDeleteSource（勾选框能不能按）  : False
+    勾选框默认值                             : False
+    勾选框旁边那句话                          : ⚠️ 有 1 个同名但内容不同的文件 —— 目标音效包里没有它们的对应物，删掉源音效包会连这些内容一起丢掉。所以这里不能勾选。要处理这些具体文件，请到「精确重复」页面。
+    冲突说明                                 : 这 1 个同名但内容不同的文件，在目标音效包里没有对应物（目标包那个位置上放的是别的内容）。合并不会动它们 —— 两边都保持原样。所以合并之后目标音效包仍然没有包含源音效包的全部内容，不能删除源音效包「Test_A」。
+
+[5] 用户「尝试勾选」删除源音效包 = False  →  实际生效 = False
+
+[6] 执行合并…
+    执行结果 : 合并结束。 · 已复制 1 个文件（2.04 KB） · 已跳过 2 个 · 已登记 1 个到数据库（不用重新扫描）
+    源包结论 : 你选择了保留源音效包，没有删除它。
+
+[7] 合并之后
+    Test_A（合并后）
+      ✅ 文件夹存在，里面有 3 个条目
+         [文件] conflict.wav   1068 B   SHA256=94b39fac94697960
+         [文件] only_A.wav   2092 B   SHA256=07899996d53f76b8
+         [文件] same.wav   1068 B   SHA256=106373604d618fe6
+    Test_B（合并后）
+      ✅ 文件夹存在，里面有 4 个条目
+         [文件] conflict.wav   1068 B   SHA256=f39ab3d0ae1f5ff2
+         [文件] only_A.wav   2092 B   SHA256=07899996d53f76b8
+         [文件] only_B.wav   3116 B   SHA256=fcbf7c839c7b8ee3
+         [文件] same.wav   1068 B   SHA256=106373604d618fe6
+
+[8] Windows 回收站（E:\$Recycle.Bin）新增 1 个条目
+    ── 其中与被测的两个包有关：0 个 ──
+    （一个都没有 —— 说明这一次执行没有往回收站里放任何一个包里的东西）
+    ── 环境噪声（SQLite 自己删临时日志，被本机安全软件放进回收站）：1 个 ──
+    · wensoundcleaner.db-journal
+
+[9] 数据库里的记录
+    （Operations 表里一行都没有）
+    Files 表里这些文件的状态：
+      Test_A\conflict.wav  →  ACTIVE
+      Test_A\only_A.wav  →  ACTIVE
+      Test_A\same.wav  →  ACTIVE
+      Test_B\conflict.wav  →  ACTIVE
+      Test_B\only_A.wav  →  ACTIVE
+      Test_B\only_B.wav  →  ACTIVE
+      Test_B\same.wav  →  ACTIVE
+
+================================================================================
+ 场景 ②  A → B，【勾选】「合并完成后删除源音效包」（A 里有 conflict.wav）
+================================================================================
+
+[1] 库根目录：E:\Temp\merge-probe-runs\20261003-013917\b-delete-with-conflict\lib
+    Test_A（合并前）
+      ✅ 文件夹存在，里面有 3 个条目
+         [文件] conflict.wav   1068 B   SHA256=94b39fac94697960
+         [文件] only_A.wav   2092 B   SHA256=07899996d53f76b8
+         [文件] same.wav   1068 B   SHA256=106373604d618fe6
+    Test_B（合并前）
+      ✅ 文件夹存在，里面有 3 个条目
+         [文件] conflict.wav   1068 B   SHA256=f39ab3d0ae1f5ff2
+         [文件] only_B.wav   3116 B   SHA256=fcbf7c839c7b8ee3
+         [文件] same.wav   1068 B   SHA256=106373604d618fe6
+
+[2] 扫描 + Hash：新增 6 个文件，算了 6 个 Hash
+      Test_A\conflict.wav  1068 B  状态=ACTIVE  Hash=94B39FAC94697960
+      Test_A\only_A.wav  2092 B  状态=ACTIVE  Hash=07899996D53F76B8
+      Test_A\same.wav  1068 B  状态=ACTIVE  Hash=106373604D618FE6
+      Test_B\conflict.wav  1068 B  状态=ACTIVE  Hash=F39AB3D0AE1F5FF2
+      Test_B\only_B.wav  3116 B  状态=ACTIVE  Hash=FCBF7C839C7B8EE3
+      Test_B\same.wav  1068 B  状态=ACTIVE  Hash=106373604D618FE6
+
+[3] 两个包的差异（这一份数据就是界面「对比详情」的来源）
+    完全相同 : 1
+    A 独有   : 1
+    B 独有   : 1
+    内容冲突 : 1
+    关系结论 : 两个音效包存在交集，但并非完全包含
+
+[4] 合并窗口（预览）说了什么
+    将复制：1 个文件（2.04 KB）
+    将跳过：1 个文件（内容已经在目标音效包里，不需要重复复制）
+    内容冲突：1 个文件（同名但内容不同，合并不会动它们）
+    目标包独有（不需要动）：1 个文件
+    CanDeleteSource（能不能勾「删除源音效包」）: False
+    CanChangeDeleteSource（勾选框能不能按）  : False
+    勾选框默认值                             : False
+    勾选框旁边那句话                          : ⚠️ 有 1 个同名但内容不同的文件 —— 目标音效包里没有它们的对应物，删掉源音效包会连这些内容一起丢掉。所以这里不能勾选。要处理这些具体文件，请到「精确重复」页面。
+    冲突说明                                 : 这 1 个同名但内容不同的文件，在目标音效包里没有对应物（目标包那个位置上放的是别的内容）。合并不会动它们 —— 两边都保持原样。所以合并之后目标音效包仍然没有包含源音效包的全部内容，不能删除源音效包「Test_A」。
+
+[5] 用户「尝试勾选」删除源音效包 = True  →  实际生效 = False
+
+[6] 执行合并…
+    执行结果 : 合并结束。 · 已复制 1 个文件（2.04 KB） · 已跳过 2 个 · 已登记 1 个到数据库（不用重新扫描）
+    源包结论 : 你选择了保留源音效包，没有删除它。
+
+[7] 合并之后
+    Test_A（合并后）
+      ✅ 文件夹存在，里面有 3 个条目
+         [文件] conflict.wav   1068 B   SHA256=94b39fac94697960
+         [文件] only_A.wav   2092 B   SHA256=07899996d53f76b8
+         [文件] same.wav   1068 B   SHA256=106373604d618fe6
+    Test_B（合并后）
+      ✅ 文件夹存在，里面有 4 个条目
+         [文件] conflict.wav   1068 B   SHA256=f39ab3d0ae1f5ff2
+         [文件] only_A.wav   2092 B   SHA256=07899996d53f76b8
+         [文件] only_B.wav   3116 B   SHA256=fcbf7c839c7b8ee3
+         [文件] same.wav   1068 B   SHA256=106373604d618fe6
+
+[8] Windows 回收站（E:\$Recycle.Bin）新增 1 个条目
+    ── 其中与被测的两个包有关：0 个 ──
+    （一个都没有 —— 说明这一次执行没有往回收站里放任何一个包里的东西）
+    ── 环境噪声（SQLite 自己删临时日志，被本机安全软件放进回收站）：1 个 ──
+    · wensoundcleaner.db-journal
+
+[9] 数据库里的记录
+    （Operations 表里一行都没有）
+    Files 表里这些文件的状态：
+      Test_A\conflict.wav  →  ACTIVE
+      Test_A\only_A.wav  →  ACTIVE
+      Test_A\same.wav  →  ACTIVE
+      Test_B\conflict.wav  →  ACTIVE
+      Test_B\only_A.wav  →  ACTIVE
+      Test_B\only_B.wav  →  ACTIVE
+      Test_B\same.wav  →  ACTIVE
+
+================================================================================
+ 场景 ③  A → B，【勾选】「合并完成后删除源音效包」（A 里【没有】conflict.wav）
+================================================================================
+
+[1] 库根目录：E:\Temp\merge-probe-runs\20261003-013917\c-delete-no-conflict\lib
+    Test_A（合并前）
+      ✅ 文件夹存在，里面有 2 个条目
+         [文件] only_A.wav   2092 B   SHA256=07899996d53f76b8
+         [文件] same.wav   1068 B   SHA256=106373604d618fe6
+    Test_B（合并前）
+      ✅ 文件夹存在，里面有 2 个条目
+         [文件] only_B.wav   3116 B   SHA256=fcbf7c839c7b8ee3
+         [文件] same.wav   1068 B   SHA256=106373604d618fe6
+
+[2] 扫描 + Hash：新增 4 个文件，算了 4 个 Hash
+      Test_A\only_A.wav  2092 B  状态=ACTIVE  Hash=07899996D53F76B8
+      Test_A\same.wav  1068 B  状态=ACTIVE  Hash=106373604D618FE6
+      Test_B\only_B.wav  3116 B  状态=ACTIVE  Hash=FCBF7C839C7B8EE3
+      Test_B\same.wav  1068 B  状态=ACTIVE  Hash=106373604D618FE6
+
+[3] 两个包的差异（这一份数据就是界面「对比详情」的来源）
+    完全相同 : 1
+    A 独有   : 1
+    B 独有   : 1
+    内容冲突 : 0
+    关系结论 : 两个音效包存在交集，但并非完全包含
+
+[4] 合并窗口（预览）说了什么
+    将复制：1 个文件（2.04 KB）
+    将跳过：1 个文件（内容已经在目标音效包里，不需要重复复制）
+    内容冲突：0 个文件
+    目标包独有（不需要动）：1 个文件
+    CanDeleteSource（能不能勾「删除源音效包」）: True
+    CanChangeDeleteSource（勾选框能不能按）  : True
+    勾选框默认值                             : False
+    勾选框旁边那句话                          : 源音效包「Test_A」会原样保留在磁盘上。
+    冲突说明                                 : 
+
+[5] 用户「尝试勾选」删除源音效包 = True  →  实际生效 = True
+
+[6] 执行合并…
+    执行结果 : 合并结束。 · 已复制 1 个文件（2.04 KB） · 已跳过 1 个 · 已登记 1 个到数据库（不用重新扫描）
+    源包结论 : 源音效包「Test_A」已移入 Windows 回收站（可以从「撤销」里恢复）。
+
+[7] 合并之后
+    Test_A（合并后）
+      ⛔ 文件夹【不存在】
+    Test_B（合并后）
+      ✅ 文件夹存在，里面有 3 个条目
+         [文件] only_A.wav   2092 B   SHA256=07899996d53f76b8
+         [文件] only_B.wav   3116 B   SHA256=fcbf7c839c7b8ee3
+         [文件] same.wav   1068 B   SHA256=106373604d618fe6
+
+[8] Windows 回收站（E:\$Recycle.Bin）新增 7 个条目
+    ── 其中与被测的两个包有关：3 个 ──
+    · 原名 : Test_A
+      $I   : $I0LAFSM    $R: 在（目录，里面 0 个条目）
+    · 原名 : Test_A\same.wav
+      $I   : $I3WJDL3.wav    $R: 在（文件，1068 B）
+    · 原名 : Test_A\only_A.wav
+      $I   : $I577LQX.wav    $R: 在（文件，2092 B）
+    ── 环境噪声（SQLite 自己删临时日志，被本机安全软件放进回收站）：4 个 ──
+    · wensoundcleaner.db-journal
+    · wensoundcleaner.db-journal
+    · wensoundcleaner.db-journal
+    · wensoundcleaner.db-journal
+
+[9] 数据库里的记录
+    · MOVE_TO_RECYCLE_BIN
+        路径       : E:\Temp\merge-probe-runs\20261003-013917\c-delete-no-conflict\lib\Test_A\only_A.wav
+        FileStatus : DELETED    FileSize: 2092    FileCount: —
+        说明       : 已发送到 Windows 回收站。
+    · MOVE_TO_RECYCLE_BIN
+        路径       : E:\Temp\merge-probe-runs\20261003-013917\c-delete-no-conflict\lib\Test_A\same.wav
+        FileStatus : DELETED    FileSize: 1068    FileCount: —
+        说明       : 已发送到 Windows 回收站。
+    · MOVE_DIRECTORY_TO_RECYCLE_BIN
+        路径       : E:\Temp\merge-probe-runs\20261003-013917\c-delete-no-conflict\lib\Test_A
+        FileStatus : DELETED    FileSize: 0    FileCount: —
+        说明       : 整个空目录已发送到 Windows 回收站。
+    · MOVE_PACKAGE_TO_RECYCLE_BIN
+        路径       : E:\Temp\merge-probe-runs\20261003-013917\c-delete-no-conflict\lib\Test_A
+        FileStatus : DELETED    FileSize: 3160    FileCount: 2
+        说明       : 整个音效包已发送到 Windows 回收站（2 个文件 / 1 个目录）。
+    Files 表里这些文件的状态：
+      Test_B\only_A.wav  →  ACTIVE
+      Test_B\only_B.wav  →  ACTIVE
+      Test_B\same.wav  →  ACTIVE
+
+================================================================================
+ 场景 ④  A 完全被 B 包含（A 只有 same.wav），【勾选】删除源音效包
+================================================================================
+
+[1] 库根目录：E:\Temp\merge-probe-runs\20261003-013917\d-subset-delete\lib
+    Test_A（合并前）
+      ✅ 文件夹存在，里面有 1 个条目
+         [文件] same.wav   1068 B   SHA256=106373604d618fe6
+    Test_B（合并前）
+      ✅ 文件夹存在，里面有 2 个条目
+         [文件] only_B.wav   3116 B   SHA256=fcbf7c839c7b8ee3
+         [文件] same.wav   1068 B   SHA256=106373604d618fe6
+
+[2] 扫描 + Hash：新增 3 个文件，算了 3 个 Hash
+      Test_A\same.wav  1068 B  状态=ACTIVE  Hash=106373604D618FE6
+      Test_B\only_B.wav  3116 B  状态=ACTIVE  Hash=FCBF7C839C7B8EE3
+      Test_B\same.wav  1068 B  状态=ACTIVE  Hash=106373604D618FE6
+
+[3] 两个包的差异（这一份数据就是界面「对比详情」的来源）
+    完全相同 : 1
+    A 独有   : 0
+    B 独有   : 1
+    内容冲突 : 0
+    关系结论 : B 完全包含 A
+
+[4] 合并窗口（预览）说了什么
+    将复制：0 个文件（0 B）
+    将跳过：1 个文件（内容已经在目标音效包里，不需要重复复制）
+    内容冲突：0 个文件
+    目标包独有（不需要动）：1 个文件
+    CanDeleteSource（能不能勾「删除源音效包」）: True
+    CanChangeDeleteSource（勾选框能不能按）  : True
+    勾选框默认值                             : False
+    勾选框旁边那句话                          : 源音效包「Test_A」会原样保留在磁盘上。
+    冲突说明                                 : 
+
+[5] 用户「尝试勾选」删除源音效包 = True  →  实际生效 = True
+
+[6] 执行合并…
+    执行结果 : 合并结束。 · 已复制 0 个文件（0 B） · 已跳过 1 个
+    源包结论 : 源音效包「Test_A」已移入 Windows 回收站（可以从「撤销」里恢复）。
+
+[7] 合并之后
+    Test_A（合并后）
+      ⛔ 文件夹【不存在】
+    Test_B（合并后）
+      ✅ 文件夹存在，里面有 2 个条目
+         [文件] only_B.wav   3116 B   SHA256=fcbf7c839c7b8ee3
+         [文件] same.wav   1068 B   SHA256=106373604d618fe6
+
+[8] Windows 回收站（E:\$Recycle.Bin）新增 5 个条目
+    ── 其中与被测的两个包有关：2 个 ──
+    · 原名 : Test_A
+      $I   : $I7WLV44    $R: 在（目录，里面 0 个条目）
+    · 原名 : Test_A\same.wav
+      $I   : $IJUNCRU.wav    $R: 在（文件，1068 B）
+    ── 环境噪声（SQLite 自己删临时日志，被本机安全软件放进回收站）：3 个 ──
+    · wensoundcleaner.db-journal
+    · wensoundcleaner.db-journal
+    · wensoundcleaner.db-journal
+
+[9] 数据库里的记录
+    · MOVE_TO_RECYCLE_BIN
+        路径       : E:\Temp\merge-probe-runs\20261003-013917\d-subset-delete\lib\Test_A\same.wav
+        FileStatus : DELETED    FileSize: 1068    FileCount: —
+        说明       : 已发送到 Windows 回收站。
+    · MOVE_DIRECTORY_TO_RECYCLE_BIN
+        路径       : E:\Temp\merge-probe-runs\20261003-013917\d-subset-delete\lib\Test_A
+        FileStatus : DELETED    FileSize: 0    FileCount: —
+        说明       : 整个空目录已发送到 Windows 回收站。
+    · MOVE_PACKAGE_TO_RECYCLE_BIN
+        路径       : E:\Temp\merge-probe-runs\20261003-013917\d-subset-delete\lib\Test_A
+        FileStatus : DELETED    FileSize: 1068    FileCount: 1
+        说明       : 整个音效包已发送到 Windows 回收站（1 个文件 / 1 个目录）。
+    Files 表里这些文件的状态：
+      Test_B\only_B.wav  →  ACTIVE
+      Test_B\same.wav  →  ACTIVE
+
+================================================================================
+ 场景 ⑤  A 完全被 B 包含（A 只有 same.wav），【不勾】删除源音效包
+================================================================================
+
+[1] 库根目录：E:\Temp\merge-probe-runs\20261003-013917\e-subset-nodelete\lib
+    Test_A（合并前）
+      ✅ 文件夹存在，里面有 1 个条目
+         [文件] same.wav   1068 B   SHA256=106373604d618fe6
+    Test_B（合并前）
+      ✅ 文件夹存在，里面有 2 个条目
+         [文件] only_B.wav   3116 B   SHA256=fcbf7c839c7b8ee3
+         [文件] same.wav   1068 B   SHA256=106373604d618fe6
+
+[2] 扫描 + Hash：新增 3 个文件，算了 3 个 Hash
+      Test_A\same.wav  1068 B  状态=ACTIVE  Hash=106373604D618FE6
+      Test_B\only_B.wav  3116 B  状态=ACTIVE  Hash=FCBF7C839C7B8EE3
+      Test_B\same.wav  1068 B  状态=ACTIVE  Hash=106373604D618FE6
+
+[3] 两个包的差异（这一份数据就是界面「对比详情」的来源）
+    完全相同 : 1
+    A 独有   : 0
+    B 独有   : 1
+    内容冲突 : 0
+    关系结论 : B 完全包含 A
+
+[4] 合并窗口（预览）说了什么
+    将复制：0 个文件（0 B）
+    将跳过：1 个文件（内容已经在目标音效包里，不需要重复复制）
+    内容冲突：0 个文件
+    目标包独有（不需要动）：1 个文件
+    CanDeleteSource（能不能勾「删除源音效包」）: True
+    CanChangeDeleteSource（勾选框能不能按）  : True
+    勾选框默认值                             : False
+    勾选框旁边那句话                          : 源音效包「Test_A」会原样保留在磁盘上。
+    冲突说明                                 : 
+
+[5] 用户「尝试勾选」删除源音效包 = False  →  实际生效 = False
+
+[6] 执行合并…
+    执行结果 : 合并结束。 · 已复制 0 个文件（0 B） · 已跳过 1 个
+    源包结论 : 你选择了保留源音效包，没有删除它。
+
+[7] 合并之后
+    Test_A（合并后）
+      ✅ 文件夹存在，里面有 1 个条目
+         [文件] same.wav   1068 B   SHA256=106373604d618fe6
+    Test_B（合并后）
+      ✅ 文件夹存在，里面有 2 个条目
+         [文件] only_B.wav   3116 B   SHA256=fcbf7c839c7b8ee3
+         [文件] same.wav   1068 B   SHA256=106373604d618fe6
+
+[8] Windows 回收站（E:\$Recycle.Bin）新增 0 个条目
+    ── 其中与被测的两个包有关：0 个 ──
+    （一个都没有 —— 说明这一次执行没有往回收站里放任何一个包里的东西）
+    ── 环境噪声（SQLite 自己删临时日志，被本机安全软件放进回收站）：0 个 ──
+
+[9] 数据库里的记录
+    （Operations 表里一行都没有）
+    Files 表里这些文件的状态：
+      Test_A\same.wav  →  ACTIVE
+      Test_B\only_B.wav  →  ACTIVE
+      Test_B\same.wav  →  ACTIVE
+
+================================================================================
+ 对照实验  本机「删除一个文件」到底会不会进回收站（用来解释 db-journal 噪声）
+================================================================================
+  对一个普通文件调用 File.Delete 之后，回收站新增 1 个条目：
+    · $IEEJISL.txt → E:\Temp\merge-probe-runs\20261003-013917\control\probe.txt
+
+  ⇒ 本机所有删除 API 都被安全软件挂钩送进回收站。
+    所以前面三个场景里那些 wensoundcleaner.db-journal 条目
+    是 SQLite 自己删临时日志时留下的【环境噪声】，与合并逻辑无关。
+    真正的判据是 Test_A 里的文件还在不在、以及 Operations 表写了什么。
+
+================================================================================
+ 实测结束。所有数据都在探针工作目录里，未触碰真实库。
+================================================================================

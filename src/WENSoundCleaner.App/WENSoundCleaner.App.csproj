@@ -1,0 +1,67 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\WENSoundCleaner.Core\WENSoundCleaner.Core.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+  </PropertyGroup>
+
+  <!--
+    ============================================================
+     V1 发布元数据
+    ============================================================
+    ⚠️ 这些值只影响 exe 的资源与文件属性，不改变任何运行期行为。
+
+    ⚠️ <Version> 必须与 Core 里的 AppInfo.Version 保持一致 ——
+       状态栏显示的是后者，文件属性显示的是前者，两边不一致会让
+       「我装的到底是哪个版本」变成一个查不清的问题。
+
+    ⚠️ <PlatformTarget>x64</PlatformTarget>：本程序的音效库动辄几十万文件、
+       单个库上百 GB，32 位进程的地址空间和文件映射能力都不够用，
+       所以【明确】锁成 x64，而不是留 AnyCPU 让它可能以 32 位启动。
+
+    ⚠️ 刻意【不】设置 <RuntimeIdentifier>：那会把输出目录变成 RID 专属子目录，
+       并让「引用本项目的测试项目」也必须有 RID。
+       发布时用命令行显式指定（见 README 的发布说明），
+       这样日常 build / test 的路径保持不变。
+  -->
+  <PropertyGroup>
+    <Product>WEN Sound Cleaner</Product>
+    <AssemblyTitle>WEN Sound Cleaner</AssemblyTitle>
+    <Description>音效库管理与安全清理工具（精确重复检测 · 音效包管理 · 回收站清理与恢复）</Description>
+    <Company>WEN</Company>
+    <Copyright>Copyright © 2026 WEN</Copyright>
+    <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <InformationalVersion>1.0.0</InformationalVersion>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!--
+      系统托盘需要 System.Windows.Forms.NotifyIcon，所以必须开 UseWindowsForms。
+
+      但开了之后，隐式 using 里会多出 System.Windows.Forms，
+      于是 Application / MessageBox / Clipboard / ComboBox 这几个名字
+      同时存在于 WPF 和 WinForms 两套命名空间里，全部变成 CS0104「不明确的引用」。
+
+      这里把 System.Windows.Forms 从【隐式】using 里摘掉：
+      · 界面代码里那几个名字保持原样，指向 WPF 的那一套（这正是我们想要的）；
+      · 需要 WinForms 的地方（托盘）在文件里显式 using，一眼就能看出
+        「这个文件确实在跟 WinForms 打交道」，而不是整个项目默默被它渗透。
+    -->
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
+
+</Project>

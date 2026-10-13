@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/WENSoundCleaner.App/WENSoundCleaner.App.csproj" />
+    <Project Path="src/WENSoundCleaner.Core/WENSoundCleaner.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/WENSoundCleaner.Tests/WENSoundCleaner.Tests.csproj" />
+    <Project Path="tests/WENSoundCleaner.UiTests/WENSoundCleaner.UiTests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/WENSoundCleaner.Benchmarks/WENSoundCleaner.Benchmarks.csproj" />
+  </Folder>
+</Solution>

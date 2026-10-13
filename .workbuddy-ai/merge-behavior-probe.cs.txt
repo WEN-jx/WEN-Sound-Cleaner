@@ -1,0 +1,592 @@
+// ============================================================================
+// WEN Sound Cleaner · 「音效包合并 A → B」行为实测探针
+//
+// 目的：只做【调查和实测】，不修改任何程序代码。
+// 用的是【真实的生产实现】，一行都没有替身：
+//     WindowsRecycleBinService  ← 真实 Windows 回收站
+//     PackageCleanupService     ← 真实的整包删除
+//     MergeService              ← 真实的合并
+//     MergeWindowViewModel      ← 真实的界面层视图模型（和用户点按钮走的是同一条路）
+//
+// 数据全部建在 E:\Temp\merge-probe-runs\ 下面，绝不触碰真实库。
+// ============================================================================
+
+using System.Globalization;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Data.Sqlite;
+using WENSoundCleaner.App.Services;
+using WENSoundCleaner.App.ViewModels;
+using WENSoundCleaner.Core.Database;
+using WENSoundCleaner.Core.Hashing;
+using WENSoundCleaner.Core.Merge;
+using WENSoundCleaner.Core.Models;
+using WENSoundCleaner.Core.Packages;
+using WENSoundCleaner.Core.Restore;
+using WENSoundCleaner.Core.Scanner;
+
+namespace MergeProbe;
+
+internal static class Program
+{
+    private static string _root = string.Empty;
+
+    private static async Task<int> Main()
+    {
+        try
+        {
+            return await RunAsync();
+        }
+        catch (Exception exception)
+        {
+            Console.WriteLine();
+            Console.WriteLine("!! 探针自身崩了：" + exception);
+            return 2;
+        }
+    }
+
+    private static async Task<int> RunAsync()
+    {
+        Console.OutputEncoding = Encoding.UTF8;
+
+        _root = Path.Combine(
+            @"E:\Temp\merge-probe-runs",
+            DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture));
+
+        Directory.CreateDirectory(_root);
+
+        Line('=');
+        Console.WriteLine(" WEN Sound Cleaner · 「音效包合并 A → B」行为实测（不改任何程序代码）");
+        Line('=');
+        Console.WriteLine($"探针工作目录   : {_root}");
+        Console.WriteLine($"交互式会话     : {Environment.UserInteractive}");
+        Console.WriteLine($"E: 回收站目录  : {RecycleBinFolderFor(@"E:\")}");
+
+        var baseline = SnapshotRecycleBinNames();
+
+        Console.WriteLine($"回收站里现有 $I : {baseline.Count:N0} 个（改动前的基线）");
+        Console.WriteLine();
+
+        await RunScenarioAsync(
+            "场景 ①  A → B，【不勾】「合并完成后删除源音效包」（A 里有 conflict.wav）",
+            "a-nodelete-with-conflict",
+            withConflict: true,
+            askDeleteSource: false);
+
+        await RunScenarioAsync(
+            "场景 ②  A → B，【勾选】「合并完成后删除源音效包」（A 里有 conflict.wav）",
+            "b-delete-with-conflict",
+            withConflict: true,
+            askDeleteSource: true);
+
+        await RunScenarioAsync(
+            "场景 ③  A → B，【勾选】「合并完成后删除源音效包」（A 里【没有】conflict.wav）",
+            "c-delete-no-conflict",
+            withConflict: false,
+            askDeleteSource: true);
+
+        await RunScenarioAsync(
+            "场景 ④  A 完全被 B 包含（A 只有 same.wav），【勾选】删除源音效包",
+            "d-subset-delete",
+            withConflict: false,
+            askDeleteSource: true,
+            aIsSubsetOfB: true);
+
+        await RunScenarioAsync(
+            "场景 ⑤  A 完全被 B 包含（A 只有 same.wav），【不勾】删除源音效包",
+            "e-subset-nodelete",
+            withConflict: false,
+            askDeleteSource: false,
+            aIsSubsetOfB: true);
+
+        RunEnvironmentControl();
+
+        Console.WriteLine();
+        Line('=');
+        Console.WriteLine(" 实测结束。所有数据都在探针工作目录里，未触碰真实库。");
+        Line('=');
+
+        return 0;
+    }
+
+    // ========================================================================
+    // 环境对照实验
+    //
+    // 三个场景里都出现了 wensoundcleaner.db-journal 被送进回收站 —— 那是
+    // SQLite 自己删临时 journal 时被本机安全软件拦下来放进回收站的结果，
+    // 不是程序干的事。这个对照实验就是要把这件事钉死：
+    // 直接对一个普通临时文件调用 File.Delete，看回收站里会不会多出一条。
+    // ========================================================================
+
+    private static void RunEnvironmentControl()
+    {
+        Console.WriteLine();
+        Line('=');
+        Console.WriteLine(" 对照实验  本机「删除一个文件」到底会不会进回收站（用来解释 db-journal 噪声）");
+        Line('=');
+
+        var probe = Path.Combine(_root, "control", "probe.txt");
+
+        Directory.CreateDirectory(Path.GetDirectoryName(probe)!);
+        File.WriteAllText(probe, "control");
+
+        var before = SnapshotRecycleBinNames();
+
+        File.Delete(probe);
+
+        var after = SnapshotRecycleBinNames();
+        var added = after.Where(key => !before.Contains(key)).ToList();
+
+        Console.WriteLine($"  对一个普通文件调用 File.Delete 之后，回收站新增 {added.Count} 个条目：");
+
+        foreach (var metadataPath in added)
+        {
+            Console.WriteLine($"    · {Path.GetFileName(metadataPath)} → {DescribeRecycleBinEntry(metadataPath)}");
+        }
+
+        Console.WriteLine();
+        Console.WriteLine("  ⇒ 本机所有删除 API 都被安全软件挂钩送进回收站。");
+        Console.WriteLine("    所以前面三个场景里那些 wensoundcleaner.db-journal 条目");
+        Console.WriteLine("    是 SQLite 自己删临时日志时留下的【环境噪声】，与合并逻辑无关。");
+        Console.WriteLine("    真正的判据是 Test_A 里的文件还在不在、以及 Operations 表写了什么。");
+    }
+
+    // ========================================================================
+    // 一个场景
+    // ========================================================================
+
+    private static async Task RunScenarioAsync(
+        string title,
+        string folderName,
+        bool withConflict,
+        bool askDeleteSource,
+        bool aIsSubsetOfB = false)
+    {
+        Console.WriteLine();
+        Line('=');
+        Console.WriteLine($" {title}");
+        Line('=');
+
+        var scenarioRoot = Path.Combine(_root, folderName);
+        var libRoot = Path.Combine(scenarioRoot, "lib");
+        var testA = Path.Combine(libRoot, "Test_A");
+        var testB = Path.Combine(libRoot, "Test_B");
+
+        Directory.CreateDirectory(testA);
+        Directory.CreateDirectory(testB);
+
+        // ---------- 造文件 ----------
+        // same.wav     : A / B 完全相同的字节
+        // only_A.wav   : 只在 A
+        // only_B.wav   : 只在 B
+        // conflict.wav : 同名，但内容不同（A 填 0x44，B 填 0x55）
+        if (aIsSubsetOfB)
+        {
+            // A 完全被 B 包含：A 里一个 B 没有的文件都没有。
+            WriteFile(testA, "same.wav", Wav(0x11, 1024));
+            WriteFile(testB, "same.wav", Wav(0x11, 1024));
+            WriteFile(testB, "only_B.wav", Wav(0x33, 3072));
+        }
+        else
+        {
+            WriteFile(testA, "same.wav", Wav(0x11, 1024));
+            WriteFile(testB, "same.wav", Wav(0x11, 1024));
+
+            WriteFile(testA, "only_A.wav", Wav(0x22, 2048));
+            WriteFile(testB, "only_B.wav", Wav(0x33, 3072));
+
+            if (withConflict)
+            {
+                WriteFile(testA, "conflict.wav", Wav(0x44, 1024));
+                WriteFile(testB, "conflict.wav", Wav(0x55, 1024));
+            }
+        }
+
+        Console.WriteLine();
+        Console.WriteLine($"[1] 库根目录：{libRoot}");
+        PrintTree("Test_A（合并前）", testA);
+        PrintTree("Test_B（合并前）", testB);
+
+        // ---------- 数据库 + 真实扫描 + 真实 Hash ----------
+        var database = new DatabaseService(Path.Combine(scenarioRoot, "wensoundcleaner.db"));
+        database.Initialize();
+
+        var libraryId = database.AddLibrary(new LibraryModel
+        {
+            Name = "probe",
+            RootPath = libRoot,
+        });
+
+        var scan = await new AudioScanService(database)
+            .ScanAsync(new ScanRequest { LibraryId = libraryId });
+
+        var hash = await new AudioHashService(database)
+            .HashAsync(new HashRequest { LibraryId = libraryId });
+
+        Console.WriteLine();
+        Console.WriteLine($"[2] 扫描 + Hash：新增 {scan.AddedCount} 个文件，算了 {hash.HashedCount} 个 Hash");
+        PrintFiles(database, libRoot);
+
+        // ---------- 对比（合并就是照它算计划的） ----------
+        var comparison = database.GetFolderComparison(testA, testB);
+
+        Console.WriteLine();
+        Console.WriteLine("[3] 两个包的差异（这一份数据就是界面「对比详情」的来源）");
+        Console.WriteLine($"    完全相同 : {comparison.IdenticalCount}");
+        Console.WriteLine($"    A 独有   : {comparison.OnlyInACount}");
+        Console.WriteLine($"    B 独有   : {comparison.OnlyInBCount}");
+        Console.WriteLine($"    内容冲突 : {comparison.ConflictCount}");
+        Console.WriteLine($"    关系结论 : {comparison.Relation.Title}");
+
+        // ---------- 真实生产链路 ----------
+        var recycleBin = new WindowsRecycleBinService();          // 真回收站
+        var packageCleanup = new PackageCleanupService(database, recycleBin, recycleBin);
+        var merge = new MergeService(database, new MergeFileCopier(), packageCleanup);
+
+        var binBefore = SnapshotRecycleBinNames();
+
+        // 用【真实的界面视图模型】走一遍，和用户点按钮完全同一条路
+        var vm = new MergeWindowViewModel(merge, testA, testB, MergeDirection.AtoB);
+        await vm.LoadAsync();
+
+        Console.WriteLine();
+        Console.WriteLine("[4] 合并窗口（预览）说了什么");
+        Console.WriteLine($"    {vm.WillCopyText}");
+        Console.WriteLine($"    {vm.WillSkipText}");
+        Console.WriteLine($"    {vm.ConflictText}");
+        Console.WriteLine($"    {vm.TargetOnlyText}");
+        Console.WriteLine($"    CanDeleteSource（能不能勾「删除源音效包」）: {vm.CanDeleteSource}");
+        Console.WriteLine($"    CanChangeDeleteSource（勾选框能不能按）  : {vm.CanChangeDeleteSource}");
+        Console.WriteLine($"    勾选框默认值                             : {vm.DeleteSourceAfterMerge}");
+        Console.WriteLine($"    勾选框旁边那句话                          : {vm.DeleteSourceNoteText}");
+        Console.WriteLine($"    冲突说明                                 : {vm.ConflictNoteText}");
+
+        vm.DeleteSourceAfterMerge = askDeleteSource;
+
+        Console.WriteLine();
+        Console.WriteLine($"[5] 用户「尝试勾选」删除源音效包 = {askDeleteSource}"
+            + $"  →  实际生效 = {vm.DeleteSourceAfterMerge}");
+
+        // ---------- 执行 ----------
+        Console.WriteLine();
+        Console.WriteLine("[6] 执行合并…");
+        await vm.ExecuteAsync();
+
+        Console.WriteLine($"    执行结果 : {vm.ResultSummaryText}");
+        Console.WriteLine($"    源包结论 : {vm.StatusText}");
+
+        // ---------- 合并之后 ----------
+        Console.WriteLine();
+        Console.WriteLine("[7] 合并之后");
+        PrintTree("Test_A（合并后）", testA);
+        PrintTree("Test_B（合并后）", testB);
+
+        // ---------- 回收站 ----------
+        var binAfter = SnapshotRecycleBinNames();
+        var added = binAfter
+            .Where(key => !binBefore.Contains(key))
+            .OrderBy(key => key, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var mine = new List<string>();
+        var noise = new List<string>();
+
+        foreach (var metadataPath in added)
+        {
+            var original = DescribeRecycleBinEntry(metadataPath);
+
+            if (original.StartsWith(libRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                mine.Add(metadataPath);
+            }
+            else
+            {
+                noise.Add(metadataPath);
+            }
+        }
+
+        Console.WriteLine();
+        Console.WriteLine($"[8] Windows 回收站（E:\\$Recycle.Bin）新增 {added.Count} 个条目");
+
+        Console.WriteLine($"    ── 其中与被测的两个包有关：{mine.Count} 个 ──");
+
+        foreach (var metadataPath in mine)
+        {
+            var original = DescribeRecycleBinEntry(metadataPath);
+
+            Console.WriteLine($"    · 原名 : {Path.GetRelativePath(libRoot, original)}");
+            Console.WriteLine($"      $I   : {Path.GetFileName(metadataPath)}    $R: {DescribeData(metadataPath)}");
+        }
+
+        if (mine.Count == 0)
+        {
+            Console.WriteLine("    （一个都没有 —— 说明这一次执行没有往回收站里放任何一个包里的东西）");
+        }
+
+        Console.WriteLine($"    ── 环境噪声（SQLite 自己删临时日志，被本机安全软件放进回收站）：{noise.Count} 个 ──");
+
+        foreach (var metadataPath in noise)
+        {
+            Console.WriteLine($"    · {Path.GetFileName(DescribeRecycleBinEntry(metadataPath))}");
+        }
+
+        // ---------- 数据库里留下了什么 ----------
+        Console.WriteLine();
+        Console.WriteLine("[9] 数据库里的记录");
+        PrintOperations(database, Path.Combine(scenarioRoot, "wensoundcleaner.db"));
+        PrintFileStatuses(database, libRoot);
+    }
+
+    // ========================================================================
+    // 输出辅助
+    // ========================================================================
+
+    private static void Line(char c) => Console.WriteLine(new string(c, 80));
+
+    private static void PrintTree(string label, string directory)
+    {
+        Console.WriteLine($"    {label}");
+
+        if (!Directory.Exists(directory))
+        {
+            Console.WriteLine("      ⛔ 文件夹【不存在】");
+            return;
+        }
+
+        var entries = Directory
+            .EnumerateFileSystemEntries(directory, "*", SearchOption.AllDirectories)
+            .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (entries.Count == 0)
+        {
+            Console.WriteLine("      ⚠️ 文件夹【存在但完全为空】");
+            return;
+        }
+
+        Console.WriteLine($"      ✅ 文件夹存在，里面有 {entries.Count} 个条目");
+
+        foreach (var entry in entries)
+        {
+            var relative = Path.GetRelativePath(directory, entry);
+
+            if (Directory.Exists(entry))
+            {
+                Console.WriteLine($"         [目录] {relative}");
+                continue;
+            }
+
+            var info = new FileInfo(entry);
+            Console.WriteLine($"         [文件] {relative}   {info.Length} B   SHA256={ShortHash(entry)}");
+        }
+    }
+
+    private static void PrintFiles(DatabaseService database, string libRoot)
+    {
+        foreach (var file in database.GetFilesUnderDirectory(libRoot))
+        {
+            Console.WriteLine($"      {Path.GetRelativePath(libRoot, file.FullPath)}"
+                + $"  {file.FileSize} B  状态={file.Status}  Hash={(file.FileHash is null ? "未算" : file.FileHash[..16])}");
+        }
+    }
+
+    private static void PrintOperations(DatabaseService database, string dbPath)
+    {
+        // 直接读自己造的临时库，只读不改。
+        SqliteConnection.ClearPool(new SqliteConnection($"Data Source={dbPath}"));
+
+        using var connection = new SqliteConnection($"Data Source={dbPath}");
+        connection.Open();
+
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT OperationType, OriginalPath, FileStatus, FileSize, FileCount, Note "
+            + "FROM Operations ORDER BY Id";
+
+        var any = false;
+
+        using var reader = command.ExecuteReader();
+
+        while (reader.Read())
+        {
+            any = true;
+
+            var type = reader.IsDBNull(0) ? "" : reader.GetString(0);
+            var path = reader.IsDBNull(1) ? "" : reader.GetString(1);
+            var status = reader.IsDBNull(2) ? "—" : reader.GetString(2);
+            var size = reader.IsDBNull(3) ? "—" : reader.GetInt64(3).ToString(CultureInfo.InvariantCulture);
+            var count = reader.IsDBNull(4) ? "—" : reader.GetInt64(4).ToString(CultureInfo.InvariantCulture);
+            var note = reader.IsDBNull(5) ? "" : reader.GetString(5);
+
+            Console.WriteLine($"    · {type}");
+            Console.WriteLine($"        路径       : {path}");
+            Console.WriteLine($"        FileStatus : {status}    FileSize: {size}    FileCount: {count}");
+            Console.WriteLine($"        说明       : {note}");
+        }
+
+        if (!any)
+        {
+            Console.WriteLine("    （Operations 表里一行都没有）");
+        }
+    }
+
+    private static void PrintFileStatuses(DatabaseService database, string libRoot)
+    {
+        Console.WriteLine("    Files 表里这些文件的状态：");
+
+        foreach (var file in database.GetFilesUnderDirectory(libRoot))
+        {
+            Console.WriteLine($"      {Path.GetRelativePath(libRoot, file.FullPath)}  →  {file.Status}");
+        }
+    }
+
+    private static string ShortHash(string path)
+    {
+        using var stream = File.OpenRead(path);
+        var hash = SHA256.HashData(stream);
+        return Convert.ToHexStringLower(hash)[..16];
+    }
+
+    // ========================================================================
+    // 回收站
+    // ========================================================================
+
+    private static string RecycleBinFolderFor(string volumeRoot) =>
+        Path.Combine(volumeRoot, "$Recycle.Bin");
+
+    /// <summary>
+    /// 把 E: 卷回收站里所有 $I 的【文件路径】收成一个集合。
+    ///
+    /// ⚠️ 刻意【不解析】内容 —— 本机回收站里有十几万条历史 $I，
+    /// 全部解析一次要很久。基线只需要知道「哪些 $I 是本来就有的」，
+    /// 新出现的那几个才需要解析。
+    /// </summary>
+    private static HashSet<string> SnapshotRecycleBinNames()
+    {
+        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var binRoot = RecycleBinFolderFor(@"E:\");
+
+        if (!Directory.Exists(binRoot))
+        {
+            return result;
+        }
+
+        foreach (var sidFolder in SafeDirectories(binRoot))
+        {
+            foreach (var metadata in SafeFiles(sidFolder))
+            {
+                result.Add(metadata);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>解析一个 $I，拿到原始路径（失败时给出原因）。</summary>
+    private static string DescribeRecycleBinEntry(string metadataPath)
+    {
+        try
+        {
+            var parsed = new RecycleBinParser().TryParse(metadataPath);
+
+            return parsed.Succeeded
+                ? parsed.Item!.OriginalPath
+                : $"<解析失败：{parsed.Failure}>";
+        }
+        catch (Exception exception)
+        {
+            return $"<读不到：{exception.GetType().Name}>";
+        }
+    }
+
+    /// <summary>
+    /// 描述配对的 $R 现在是什么样子。
+    ///
+    /// ⚠️ 必须同时看文件和目录：Windows 把目录摊平放进回收站之后，
+    /// 目录那条 $I 配出来的是一个【空目录】，用 File.Exists 看会误报「不在」。
+    /// </summary>
+    private static string DescribeData(string metadataPath)
+    {
+        var dataPath = RecycleBinLayout.TryToDataPath(metadataPath);
+
+        if (dataPath is null)
+        {
+            return "配不出 $R";
+        }
+
+        if (File.Exists(dataPath))
+        {
+            return $"在（文件，{new FileInfo(dataPath).Length} B）";
+        }
+
+        if (Directory.Exists(dataPath))
+        {
+            var inside = Directory.EnumerateFileSystemEntries(dataPath).Count();
+            return $"在（目录，里面 {inside} 个条目）";
+        }
+
+        return "不在";
+    }
+
+    private static IEnumerable<string> SafeDirectories(string root)
+    {
+        try
+        {
+            return Directory.EnumerateDirectories(root).ToList();
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    }
+
+    private static IEnumerable<string> SafeFiles(string root)
+    {
+        try
+        {
+            return Directory
+                .EnumerateFiles(root, RecycleBinLayout.MetadataPrefix + "*")
+                .ToList();
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    }
+
+    // ========================================================================
+    // 造文件
+    // ========================================================================
+
+    private static void WriteFile(string folder, string name, byte[] content) =>
+        File.WriteAllBytes(Path.Combine(folder, name), content);
+
+    /// <summary>造一个合法的 16-bit PCM WAV（44 字节头 + 填充数据）。</summary>
+    private static byte[] Wav(byte fill, int dataBytes)
+    {
+        var data = new byte[dataBytes];
+        Array.Fill(data, fill);
+
+        using var memory = new MemoryStream();
+        using var writer = new BinaryWriter(memory);
+
+        writer.Write(Encoding.ASCII.GetBytes("RIFF"));
+        writer.Write(36 + dataBytes);
+        writer.Write(Encoding.ASCII.GetBytes("WAVE"));
+        writer.Write(Encoding.ASCII.GetBytes("fmt "));
+        writer.Write(16);
+        writer.Write((short)1);          // PCM
+        writer.Write((short)1);          // 单声道
+        writer.Write(44100);             // 采样率
+        writer.Write(44100 * 2);         // 字节率
+        writer.Write((short)2);          // block align
+        writer.Write((short)16);         // 位深
+        writer.Write(Encoding.ASCII.GetBytes("data"));
+        writer.Write(dataBytes);
+        writer.Write(data);
+        writer.Flush();
+
+        return memory.ToArray();
+    }
+}

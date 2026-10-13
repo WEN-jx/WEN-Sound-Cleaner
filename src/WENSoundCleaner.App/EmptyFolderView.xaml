@@ -1,0 +1,201 @@
+﻿<UserControl x:Class="WENSoundCleaner.App.EmptyFolderView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d">
+
+    <!--
+        ============================================================
+        空文件夹（三级工具）· Stage 9.6 工作区重构
+        ============================================================
+
+        【为什么它从 Stage9View 的右栏搬了出来】
+
+        它原来挤在「音效包重复清理」页面右边那一条 330px 的窄栏里。
+        那有两个问题：
+
+          1. 它和音效包重复清理【毫无关系】——
+             一个看的是数据库里已经算好的包对，一个看的是磁盘上目录本身
+             空不空。把它们并排放在一起，用户会以为「空文件夹」是
+             「音效包清理」的一个步骤；
+          2. 它是一条【低频】工具：用户可能一个月用一次。
+             为一个月用一次的东西在主工作区上永久占 330px，
+             等于让主工作区每天都被削掉四分之一。
+
+        所以它现在是一个【按需打开】的工具页：
+        顶栏「⋯ 更多」→ 工具 → 空文件夹。用完关掉，主工作区立刻恢复。
+
+        ============================================================
+        【这个页面上的规则一条都没变】
+        ============================================================
+        · 定义：没有文件、也没有子目录 = 空。隐藏 / 系统文件算【有内容】；
+        · 绝不自动删：必须逐个勾选 + 一次确认，走回收站；
+        · 删完之后父目录变空的，只【上报】成新的候选，绝不自动删、不向上递归。
+
+        本文件里没有一行业务判断：空不空、能不能删、删哪些，
+        全部由 Stage9ViewModel / Core 回答。
+    -->
+
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Themes/AudioToolTheme.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <Grid Background="{StaticResource AudioToolBackgroundBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!--
+            ① 这一步在做什么。刻意先写「和音频扫描无关」——
+               因为用户最容易犯的错就是以为要先扫一遍音频库。
+        -->
+        <StackPanel Grid.Row="0" Margin="0,0,0,14">
+            <TextBlock Text="扫描一个目录，找出里面完全没有内容的文件夹。"
+                       Style="{StaticResource AudioToolBodyText}" />
+            <TextBlock Text="「空」的定义是：既没有文件，也没有子目录。隐藏文件和系统文件算作内容。"
+                       Style="{StaticResource AudioToolMutedText}"
+                       Margin="0,4,0,0" />
+            <TextBlock Text="这一步和音频扫描 / Hash / 重复判断完全无关，不需要先扫音频库。"
+                       Style="{StaticResource AudioToolMutedText}"
+                       Margin="0,2,0,0" />
+        </StackPanel>
+
+        <!-- ② 选根目录 -->
+        <Grid Grid.Row="1" Margin="0,0,0,12" MaxWidth="900" HorizontalAlignment="Left">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" MinWidth="320" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <TextBlock Grid.Column="0"
+                       Text="扫描目录"
+                       Style="{StaticResource AudioToolSecondaryText}"
+                       VerticalAlignment="Center"
+                       Margin="0,0,10,0" />
+
+            <TextBox Grid.Column="1"
+                     x:Name="EmptyRootBox"
+                     Style="{StaticResource AudioToolTextBox}"
+                     IsReadOnly="True"
+                     Text="{Binding EmptyRootPath}"
+                     ToolTip="{Binding EmptyRootPath}" />
+
+            <Button Grid.Column="2"
+                    x:Name="PickEmptyRootButton"
+                    Content="选择…"
+                    Style="{StaticResource AudioToolButton}"
+                    Margin="8,0,0,0"
+                    Click="PickEmptyRootButton_Click" />
+        </Grid>
+
+        <!-- ③ 动作 -->
+        <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,12">
+            <Button x:Name="ScanEmptyFoldersButton"
+                    Content="扫描空文件夹"
+                    Style="{StaticResource AudioToolButton}"
+                    IsEnabled="{Binding CanScanEmptyFolders}"
+                    Click="ScanEmptyFoldersButton_Click" />
+
+            <!--
+                需求 §7：界面必须允许「取消扫描」。
+                大目录树上扫一遍可能要几分钟，没有取消按钮等于把用户按住。
+                只在扫描期间可点（CanCancelEmptyFolderScan）。
+            -->
+            <Button x:Name="CancelEmptyFolderScanButton"
+                    Content="取消扫描"
+                    Style="{StaticResource AudioToolButton}"
+                    Margin="8,0,0,0"
+                    IsEnabled="{Binding CanCancelEmptyFolderScan}"
+                    Click="CancelEmptyFolderScanButton_Click" />
+
+            <Button x:Name="ViewEmptyFoldersButton"
+                    Content="查看列表"
+                    Style="{StaticResource AudioToolButton}"
+                    Margin="8,0,0,0"
+                    Click="ViewEmptyFoldersButton_Click" />
+
+            <TextBlock Text="{Binding EmptySummaryText}"
+                       Style="{StaticResource AudioToolSecondaryText}"
+                       FontWeight="SemiBold"
+                       VerticalAlignment="Center"
+                       Margin="16,0,0,0" />
+        </StackPanel>
+
+        <!--
+            ④ 候选列表。
+            它默认是【可见】的 —— 上面那个「查看列表」按钮用来收起 / 展开，
+            这是 Stage 9 就有的行为，保持不动。
+        -->
+        <Border Grid.Row="3" Style="{StaticResource AudioToolSunkenCard}" Padding="6">
+            <ListView x:Name="EmptyFolderList"
+                      Style="{StaticResource AudioToolListView}"
+                      ItemsSource="{Binding EmptyFolders}"
+                      ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                <ListView.ItemTemplate>
+                    <DataTemplate>
+                        <Grid Margin="0,3">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <CheckBox Grid.Column="0"
+                                      Style="{StaticResource AudioToolCheckBox}"
+                                      VerticalAlignment="Center"
+                                      IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                      Click="EmptyFolderCheckBox_Click" />
+
+                            <TextBlock Grid.Column="1"
+                                       Margin="10,0,0,0"
+                                       VerticalAlignment="Center"
+                                       Text="{Binding Name}"
+                                       Style="{StaticResource AudioToolBodyText}"
+                                       TextTrimming="CharacterEllipsis"
+                                       TextWrapping="NoWrap"
+                                       ToolTip="{Binding FullPath}" />
+
+                            <Button Grid.Column="2"
+                                    Content="打开"
+                                    Style="{StaticResource AudioToolSubtleButton}"
+                                    Margin="10,0,0,0"
+                                    VerticalAlignment="Center"
+                                    Tag="{Binding FullPath}"
+                                    Click="OpenFolderButton_Click" />
+                        </Grid>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+        </Border>
+
+        <!-- ⑤ 唯一能删东西的入口：逐个勾选 + 一次确认 -->
+        <Button Grid.Row="4"
+                x:Name="CleanEmptyFoldersButton"
+                Content="清理选中空文件夹…"
+                Style="{StaticResource AudioToolDangerButton}"
+                Margin="0,12,0,0"
+                HorizontalAlignment="Left"
+                IsEnabled="{Binding CanCleanEmptyFolders}"
+                Click="CleanEmptyFoldersButton_Click" />
+
+        <StackPanel Grid.Row="5" Margin="0,10,0,0">
+            <TextBlock Text="{Binding EmptyProgressText}"
+                       Style="{StaticResource AudioToolMutedText}" />
+            <TextBlock x:Name="EmptyStatusText"
+                       Text="{Binding EmptyStatusText}"
+                       Style="{StaticResource AudioToolMutedText}"
+                       Margin="0,2,0,0" />
+        </StackPanel>
+    </Grid>
+</UserControl>

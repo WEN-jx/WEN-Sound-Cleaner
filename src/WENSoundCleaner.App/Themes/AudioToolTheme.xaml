@@ -1,0 +1,1108 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!--
+        ============================================================
+        专业音频工具主题（Stage 9.3 · 深色）
+        ============================================================
+
+        【这个文件里只有颜色和样式，没有任何业务语义】
+        它是「音效包重复清理」页面和「合并音效包」窗口共用的外观底座。
+
+        ============================================================
+        【为什么所有样式都带 x:Key，一个隐式样式都没有】
+        ============================================================
+        本程序的其它页面（精确重复 / 文件列表 / 撤销）仍然是浅色的，
+        而且它们各自有测试。只要这里出现一个【隐式样式】
+        （Style 只写 TargetType、不写 x:Key），它就会顺着
+        Application.Resources 渗到每一个 Button / TextBox 上，
+        把别的页面一起改掉 —— 那种改动不会有任何编译错误，
+        只会在界面上悄悄变形。
+
+        所以这里的每一个样式都必须被【显式引用】。
+        想改哪个页面，就在哪个页面里写上 Style="{StaticResource ...}"。
+
+        ============================================================
+        【调色板约定】
+        ============================================================
+        · 背景不是纯黑，是深灰黑（#1B1D21）—— 纯黑在长时间看的时候
+          会让卡片完全「浮」起来，层级反而看不出来。
+        · 卡片比背景亮一级（#24272C），内嵌区域再亮一点（#2B2F35），
+          需要「凹进去」的区域（表格正文）反而比背景暗（#1F2226）。
+        · 边框极轻（#33383F），只在需要分割的地方出现，不描一圈轮廓线。
+        · 圆角统一 8px（卡片）/ 6px（按钮与输入框）——
+          不做 20~30px 的夸张圆角。
+        · 只有一个强调色（蓝 #4C8DF6）。
+          状态色只用在【小面积】上：绿=相同、琥珀=独有、红=冲突/危险。
+    -->
+
+    <!-- ============================================================
+         一、调色板
+         ============================================================ -->
+
+    <!-- 背景与层次 -->
+    <SolidColorBrush x:Key="AudioToolBackgroundBrush" Color="#FF1B1D21" />
+    <SolidColorBrush x:Key="AudioToolCardBrush" Color="#FF24272C" />
+    <SolidColorBrush x:Key="AudioToolRaisedBrush" Color="#FF2B2F35" />
+    <SolidColorBrush x:Key="AudioToolSunkenBrush" Color="#FF1F2226" />
+    <SolidColorBrush x:Key="AudioToolHoverBrush" Color="#FF32363D" />
+
+    <!-- 边框 -->
+    <SolidColorBrush x:Key="AudioToolBorderBrush" Color="#FF33383F" />
+    <SolidColorBrush x:Key="AudioToolBorderStrongBrush" Color="#FF414852" />
+
+    <!-- 文字 -->
+    <SolidColorBrush x:Key="AudioToolTextBrush" Color="#FFE9EBEF" />
+    <SolidColorBrush x:Key="AudioToolTextSecondaryBrush" Color="#FF9BA1AA" />
+    <SolidColorBrush x:Key="AudioToolTextMutedBrush" Color="#FF6C727B" />
+
+    <!-- 唯一强调色 -->
+    <SolidColorBrush x:Key="AudioToolAccentBrush" Color="#FF4C8DF6" />
+    <SolidColorBrush x:Key="AudioToolAccentHoverBrush" Color="#FF669BF8" />
+    <SolidColorBrush x:Key="AudioToolAccentSoftBrush" Color="#FF1E2C42" />
+    <SolidColorBrush x:Key="AudioToolAccentBorderBrush" Color="#FF2F4A73" />
+
+    <!-- 状态色（只用于小面积：数字、图标、细边框） -->
+    <SolidColorBrush x:Key="AudioToolOkBrush" Color="#FF57C08B" />
+    <SolidColorBrush x:Key="AudioToolOkSoftBrush" Color="#FF17291F" />
+    <SolidColorBrush x:Key="AudioToolWarnBrush" Color="#FFDDA94A" />
+    <SolidColorBrush x:Key="AudioToolWarnSoftBrush" Color="#FF2B2517" />
+    <SolidColorBrush x:Key="AudioToolDangerBrush" Color="#FFE0594F" />
+    <SolidColorBrush x:Key="AudioToolDangerSoftBrush" Color="#FF2C1D1C" />
+    <SolidColorBrush x:Key="AudioToolDangerBorderBrush" Color="#FF5A2E2B" />
+
+    <!-- 滚动条 -->
+    <SolidColorBrush x:Key="AudioToolScrollThumbBrush" Color="#FF474D57" />
+    <SolidColorBrush x:Key="AudioToolScrollThumbHoverBrush" Color="#FF5B626D" />
+
+    <!-- ============================================================
+         二、文字
+         ============================================================ -->
+
+    <Style x:Key="AudioToolBodyText" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{StaticResource AudioToolTextBrush}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+    </Style>
+
+    <Style x:Key="AudioToolPageTitleText" TargetType="TextBlock" BasedOn="{StaticResource AudioToolBodyText}">
+        <Setter Property="FontSize" Value="16" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+
+    <!-- 区块标题（「两个音效库」「差异统计」这种小标签） -->
+    <Style x:Key="AudioToolSectionLabelText" TargetType="TextBlock" BasedOn="{StaticResource AudioToolBodyText}">
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{StaticResource AudioToolTextMutedBrush}" />
+        <Setter Property="TextWrapping" Value="NoWrap" />
+    </Style>
+
+    <Style x:Key="AudioToolCardTitleText" TargetType="TextBlock" BasedOn="{StaticResource AudioToolBodyText}">
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        <Setter Property="TextWrapping" Value="NoWrap" />
+    </Style>
+
+    <Style x:Key="AudioToolSecondaryText" TargetType="TextBlock" BasedOn="{StaticResource AudioToolBodyText}">
+        <Setter Property="Foreground" Value="{StaticResource AudioToolTextSecondaryBrush}" />
+    </Style>
+
+    <Style x:Key="AudioToolMutedText" TargetType="TextBlock" BasedOn="{StaticResource AudioToolBodyText}">
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="Foreground" Value="{StaticResource AudioToolTextMutedBrush}" />
+    </Style>
+
+    <!-- 关系的「一句话结论」—— 整个页面上最醒目的一行 -->
+    <Style x:Key="AudioToolRelationTitleText" TargetType="TextBlock" BasedOn="{StaticResource AudioToolBodyText}">
+        <Setter Property="FontSize" Value="22" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{StaticResource AudioToolTextBrush}" />
+    </Style>
+
+    <!-- 统计卡片上的大数字 -->
+    <Style x:Key="AudioToolStatNumberText" TargetType="TextBlock" BasedOn="{StaticResource AudioToolBodyText}">
+        <Setter Property="FontSize" Value="26" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="TextWrapping" Value="NoWrap" />
+        <Setter Property="TextTrimming" Value="None" />
+    </Style>
+
+    <Style x:Key="AudioToolStatLabelText" TargetType="TextBlock" BasedOn="{StaticResource AudioToolBodyText}">
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="TextWrapping" Value="NoWrap" />
+    </Style>
+
+    <Style x:Key="AudioToolStatCaptionText" TargetType="TextBlock" BasedOn="{StaticResource AudioToolBodyText}">
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="Foreground" Value="{StaticResource AudioToolTextMutedBrush}" />
+        <Setter Property="TextWrapping" Value="NoWrap" />
+    </Style>
+
+    <!-- ============================================================
+         三、卡片（Border）
+         ============================================================ -->
+
+    <Style x:Key="AudioToolCard" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource AudioToolCardBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource AudioToolBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Padding" Value="14" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+    </Style>
+
+    <!-- 卡片里的「内嵌小块」：比卡片再亮一级 -->
+    <Style x:Key="AudioToolInnerCard" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource AudioToolRaisedBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource AudioToolBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="Padding" Value="10" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+    </Style>
+
+    <!-- 需要「凹进去」的区域（表格、只读清单） -->
+    <Style x:Key="AudioToolSunkenCard" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource AudioToolSunkenBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource AudioToolBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+    </Style>
+
+    <!-- ============================================================
+         四、按钮
+         ============================================================ -->
+
+    <Style x:Key="AudioToolButton" TargetType="Button">
+        <Setter Property="Background" Value="{StaticResource AudioToolRaisedBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource AudioToolTextBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource AudioToolBorderStrongBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="12,5" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Bd"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="6"
+                            SnapsToDevicePixels="True">
+                        <ContentPresenter Margin="{TemplateBinding Padding}"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Center"
+                                          RecognizesAccessKey="True" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource AudioToolHoverBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource AudioToolSunkenBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.4" />
+                            <Setter Property="Cursor" Value="Arrow" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- 主行动按钮：整页只有一个（「开始整理（合并音效包）…」） -->
+    <Style x:Key="AudioToolAccentButton" TargetType="Button" BasedOn="{StaticResource AudioToolButton}">
+        <Setter Property="Background" Value="{StaticResource AudioToolAccentBrush}" />
+        <Setter Property="Foreground" Value="#FF0F1216" />
+        <Setter Property="BorderBrush" Value="{StaticResource AudioToolAccentBrush}" />
+        <Setter Property="Padding" Value="18,7" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Bd"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="6"
+                            SnapsToDevicePixels="True">
+                        <ContentPresenter Margin="{TemplateBinding Padding}"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Center"
+                                          RecognizesAccessKey="True" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource AudioToolAccentHoverBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource AudioToolAccentBrush}" />
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.85" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.35" />
+                            <Setter Property="Cursor" Value="Arrow" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- 危险按钮：删掉整个音效包。刻意做成「描边 + 红字」而不是整块红 -->
+    <Style x:Key="AudioToolDangerButton" TargetType="Button" BasedOn="{StaticResource AudioToolButton}">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{StaticResource AudioToolDangerBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource AudioToolDangerBorderBrush}" />
+    </Style>
+
+    <!-- 次级按钮：打开文件夹这类「看一眼」的动作，不抢主行动的视线 -->
+    <Style x:Key="AudioToolSubtleButton" TargetType="Button" BasedOn="{StaticResource AudioToolButton}">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{StaticResource AudioToolTextSecondaryBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource AudioToolBorderBrush}" />
+        <Setter Property="Padding" Value="10,4" />
+        <Setter Property="FontSize" Value="11" />
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Foreground" Value="{StaticResource AudioToolTextBrush}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- ============================================================
+         五、输入控件
+         ============================================================ -->
+
+    <Style x:Key="AudioToolTextBox" TargetType="TextBox">
+        <Setter Property="Background" Value="{StaticResource AudioToolSunkenBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource AudioToolTextBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource AudioToolBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="8,4" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="CaretBrush" Value="{StaticResource AudioToolTextBrush}" />
+        <Setter Property="SelectionBrush" Value="{StaticResource AudioToolAccentBrush}" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TextBox">
+                    <Border x:Name="Bd"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="6"
+                            SnapsToDevicePixels="True">
+                        <ScrollViewer x:Name="PART_ContentHost"
+                                      Margin="{TemplateBinding Padding}"
+                                      VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AudioToolBorderStrongBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AudioToolAccentBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.5" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="AudioToolComboBoxItem" TargetType="ComboBoxItem">
+        <Setter Property="Foreground" Value="{StaticResource AudioToolTextBrush}" />
+        <Setter Property="Padding" Value="10,5" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ComboBoxItem">
+                    <Border x:Name="Bd" Background="Transparent" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource AudioToolHoverBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource AudioToolAccentSoftBrush}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="AudioToolComboBox" TargetType="ComboBox">
+        <Setter Property="Foreground" Value="{StaticResource AudioToolTextBrush}" />
+        <Setter Property="Background" Value="{StaticResource AudioToolSunkenBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource AudioToolBorderBrush}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Padding" Value="8,3" />
+        <Setter Property="MinHeight" Value="24" />
+        <Setter Property="ItemContainerStyle" Value="{StaticResource AudioToolComboBoxItem}" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ComboBox">
+                    <Grid>
+                        <ToggleButton x:Name="ToggleButton"
+                                      Focusable="False"
+                                      ClickMode="Press"
+                                      IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                            <ToggleButton.Template>
+                                <ControlTemplate TargetType="ToggleButton">
+                                    <Border x:Name="Bd"
+                                            Background="{StaticResource AudioToolSunkenBrush}"
+                                            BorderBrush="{StaticResource AudioToolBorderBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="6"
+                                            SnapsToDevicePixels="True">
+                                        <Path Data="M 0,0 L 4,4 L 8,0"
+                                              Stroke="{StaticResource AudioToolTextSecondaryBrush}"
+                                              StrokeThickness="1.4"
+                                              HorizontalAlignment="Right"
+                                              VerticalAlignment="Center"
+                                              Margin="0,0,9,0" />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AudioToolBorderStrongBrush}" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </ToggleButton.Template>
+                        </ToggleButton>
+
+                        <ContentPresenter IsHitTestVisible="False"
+                                          Content="{TemplateBinding SelectionBoxItem}"
+                                          ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                          Margin="{TemplateBinding Padding}"
+                                          HorizontalAlignment="Left"
+                                          VerticalAlignment="Center" />
+
+                        <Popup x:Name="PART_Popup"
+                               AllowsTransparency="True"
+                               Placement="Bottom"
+                               Focusable="False"
+                               IsOpen="{TemplateBinding IsDropDownOpen}"
+                               PopupAnimation="Fade">
+                            <Border Background="{StaticResource AudioToolRaisedBrush}"
+                                    BorderBrush="{StaticResource AudioToolBorderStrongBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="6"
+                                    Margin="0,4,0,0"
+                                    MinWidth="{TemplateBinding ActualWidth}"
+                                    MaxHeight="{TemplateBinding MaxDropDownHeight}"
+                                    SnapsToDevicePixels="True">
+                                <ScrollViewer Margin="4" VerticalScrollBarVisibility="Auto">
+                                    <ItemsPresenter />
+                                </ScrollViewer>
+                            </Border>
+                        </Popup>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.5" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- 紧凑型单选（视图切换那种） -->
+    <Style x:Key="AudioToolRadioButton" TargetType="RadioButton">
+        <Setter Property="Foreground" Value="{StaticResource AudioToolTextSecondaryBrush}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <Border x:Name="Bd" Background="Transparent" CornerRadius="5" Padding="8,3">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse x:Name="Dot"
+                                     Width="11"
+                                     Height="11"
+                                     Stroke="{StaticResource AudioToolBorderStrongBrush}"
+                                     StrokeThickness="1.2"
+                                     VerticalAlignment="Center" />
+                            <ContentPresenter Margin="6,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource AudioToolHoverBrush}" />
+                            <Setter Property="Foreground" Value="{StaticResource AudioToolTextBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource AudioToolAccentSoftBrush}" />
+                            <Setter TargetName="Dot" Property="Stroke" Value="{StaticResource AudioToolAccentBrush}" />
+                            <Setter TargetName="Dot" Property="Fill" Value="{StaticResource AudioToolAccentBrush}" />
+                            <Setter Property="Foreground" Value="{StaticResource AudioToolTextBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.4" />
+                            <Setter Property="Cursor" Value="Arrow" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- 大选项卡单选：整理方向 A → B / B → A -->
+    <Style x:Key="AudioToolOptionRadio" TargetType="RadioButton">
+        <Setter Property="Foreground" Value="{StaticResource AudioToolTextBrush}" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <Border x:Name="Bd"
+                            Background="{StaticResource AudioToolRaisedBrush}"
+                            BorderBrush="{StaticResource AudioToolBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="14,11">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <Ellipse x:Name="Dot"
+                                     Grid.Column="0"
+                                     Width="14"
+                                     Height="14"
+                                     Stroke="{StaticResource AudioToolBorderStrongBrush}"
+                                     StrokeThickness="1.4"
+                                     VerticalAlignment="Top"
+                                     Margin="0,3,0,0" />
+
+                            <ContentPresenter Grid.Column="1"
+                                              Margin="10,0,0,0"
+                                              HorizontalAlignment="Stretch" />
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AudioToolBorderStrongBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource AudioToolAccentSoftBrush}" />
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AudioToolAccentBrush}" />
+                            <Setter TargetName="Dot" Property="Stroke" Value="{StaticResource AudioToolAccentBrush}" />
+                            <Setter TargetName="Dot" Property="Fill" Value="{StaticResource AudioToolAccentBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.4" />
+                            <Setter Property="Cursor" Value="Arrow" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="AudioToolCheckBox" TargetType="CheckBox">
+        <Setter Property="Foreground" Value="{StaticResource AudioToolTextBrush}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="CheckBox">
+                    <StackPanel Orientation="Horizontal">
+                        <Border x:Name="Box"
+                                Width="15"
+                                Height="15"
+                                CornerRadius="4"
+                                Background="{StaticResource AudioToolSunkenBrush}"
+                                BorderBrush="{StaticResource AudioToolBorderStrongBrush}"
+                                BorderThickness="1"
+                                VerticalAlignment="Center">
+                            <Path x:Name="Tick"
+                                  Data="M 1.5,5 L 4.5,8 L 10,1.5"
+                                  Stroke="#FF0F1216"
+                                  StrokeThickness="2"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  Visibility="Collapsed" />
+                        </Border>
+                        <ContentPresenter Margin="8,0,0,0" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Box" Property="Background" Value="{StaticResource AudioToolAccentBrush}" />
+                            <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource AudioToolAccentBrush}" />
+                            <Setter TargetName="Tick" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource AudioToolAccentBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.45" />
+                            <Setter Property="Cursor" Value="Arrow" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- ============================================================
+         六、列表
+         ============================================================ -->
+
+    <Style x:Key="AudioToolListItem" TargetType="ListBoxItem">
+        <Setter Property="Foreground" Value="{StaticResource AudioToolTextBrush}" />
+        <Setter Property="Padding" Value="8,5" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ListBoxItem">
+                    <Border x:Name="Bd"
+                            Background="Transparent"
+                            BorderBrush="Transparent"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="{TemplateBinding Padding}"
+                            SnapsToDevicePixels="True">
+                        <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource AudioToolHoverBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource AudioToolAccentSoftBrush}" />
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AudioToolAccentBorderBrush}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="AudioToolListViewItem" TargetType="ListViewItem" BasedOn="{StaticResource AudioToolListItem}" />
+
+    <Style x:Key="AudioToolListView" TargetType="ListView">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{StaticResource AudioToolTextBrush}" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="ItemContainerStyle" Value="{StaticResource AudioToolListViewItem}" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ListView">
+                    <Border Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="6"
+                            Padding="4"
+                            SnapsToDevicePixels="True">
+                        <ScrollViewer Focusable="False" Padding="{TemplateBinding Padding}">
+                            <ItemsPresenter />
+                        </ScrollViewer>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="AudioToolListBox" TargetType="ListBox">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{StaticResource AudioToolTextBrush}" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="ItemContainerStyle" Value="{StaticResource AudioToolListItem}" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ListBox">
+                    <Border Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="6"
+                            Padding="4"
+                            SnapsToDevicePixels="True">
+                        <ScrollViewer Focusable="False" Padding="{TemplateBinding Padding}">
+                            <ItemsPresenter />
+                        </ScrollViewer>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- ============================================================
+         七、表格（对比详情里的文件清单）
+         ============================================================ -->
+
+    <Style x:Key="AudioToolDataGridHeader" TargetType="DataGridColumnHeader">
+        <Setter Property="Background" Value="{StaticResource AudioToolRaisedBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource AudioToolTextSecondaryBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource AudioToolBorderBrush}" />
+        <Setter Property="BorderThickness" Value="0,0,1,1" />
+        <Setter Property="Padding" Value="8,5" />
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="HorizontalContentAlignment" Value="Left" />
+    </Style>
+
+    <Style x:Key="AudioToolDataGridCell" TargetType="DataGridCell">
+        <Setter Property="Foreground" Value="{StaticResource AudioToolTextBrush}" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="DataGridCell">
+                    <Border Background="{TemplateBinding Background}"
+                            Padding="8,3"
+                            SnapsToDevicePixels="True">
+                        <ContentPresenter VerticalAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <Trigger Property="IsSelected" Value="True">
+                <Setter Property="Background" Value="{StaticResource AudioToolAccentSoftBrush}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="AudioToolDataGridRow" TargetType="DataGridRow">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{StaticResource AudioToolTextBrush}" />
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{StaticResource AudioToolHoverBrush}" />
+            </Trigger>
+            <Trigger Property="IsSelected" Value="True">
+                <Setter Property="Background" Value="{StaticResource AudioToolAccentSoftBrush}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="AudioToolDataGrid" TargetType="DataGrid">
+        <Setter Property="Background" Value="{StaticResource AudioToolSunkenBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource AudioToolTextBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource AudioToolBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="RowBackground" Value="Transparent" />
+        <Setter Property="HorizontalGridLinesBrush" Value="{StaticResource AudioToolBorderBrush}" />
+        <Setter Property="VerticalGridLinesBrush" Value="{StaticResource AudioToolBorderBrush}" />
+        <Setter Property="GridLinesVisibility" Value="Horizontal" />
+        <Setter Property="HeadersVisibility" Value="Column" />
+        <Setter Property="ColumnHeaderStyle" Value="{StaticResource AudioToolDataGridHeader}" />
+        <Setter Property="CellStyle" Value="{StaticResource AudioToolDataGridCell}" />
+        <Setter Property="RowStyle" Value="{StaticResource AudioToolDataGridRow}" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+    </Style>
+
+    <!-- ============================================================
+         八、折叠区（对比详情的四类文件）
+         ============================================================ -->
+
+    <Style x:Key="AudioToolExpanderToggle" TargetType="ToggleButton">
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Border x:Name="Bd"
+                            Background="Transparent"
+                            BorderBrush="Transparent"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="8,6"
+                            SnapsToDevicePixels="True">
+                        <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource AudioToolHoverBrush}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="AudioToolExpander" TargetType="Expander">
+        <Setter Property="Foreground" Value="{StaticResource AudioToolTextBrush}" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Expander">
+                    <Border Background="{StaticResource AudioToolRaisedBrush}"
+                            BorderBrush="{StaticResource AudioToolBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            SnapsToDevicePixels="True">
+                        <StackPanel>
+                            <ToggleButton x:Name="HeaderButton"
+                                          Style="{StaticResource AudioToolExpanderToggle}"
+                                          IsChecked="{Binding IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <!--
+                                        收起时是一个朝右的小箭头，展开时换成朝下的。
+                                        刻意【不用】RotateTransform + Setter 去转它 ——
+                                        RotateTransform 是 Freezable 不是 FrameworkElement，
+                                        Setter 的 TargetName 找不到它（MC4111）。
+                                        直接换 Data 更简单，也不会有动画时序问题。
+                                    -->
+                                    <Path x:Name="Chevron"
+                                          Grid.Column="0"
+                                          Data="M 0,0 L 4,4 L 0,8"
+                                          Stroke="{StaticResource AudioToolTextMutedBrush}"
+                                          StrokeThickness="1.5"
+                                          VerticalAlignment="Center"
+                                          Margin="2,0,8,0" />
+
+                                    <ContentPresenter Grid.Column="1"
+                                                      ContentSource="Header"
+                                                      HorizontalAlignment="Stretch"
+                                                      VerticalAlignment="Center" />
+                                </Grid>
+                            </ToggleButton>
+
+                            <Border x:Name="Body"
+                                    Background="{StaticResource AudioToolSunkenBrush}"
+                                    BorderBrush="{StaticResource AudioToolBorderBrush}"
+                                    BorderThickness="0,1,0,0"
+                                    Padding="10,8"
+                                    Visibility="Collapsed">
+                                <ContentPresenter ContentSource="Content" HorizontalAlignment="Stretch" />
+                            </Border>
+                        </StackPanel>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsExpanded" Value="True">
+                            <Setter TargetName="Body" Property="Visibility" Value="Visible" />
+                            <Setter TargetName="Chevron" Property="Data" Value="M 0,0 L 4,4 L 8,0" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.5" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- ============================================================
+         九、滚动条
+         ============================================================ -->
+
+    <Style x:Key="AudioToolScrollThumb" TargetType="Thumb">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Thumb">
+                    <Border x:Name="Bd"
+                            Background="{StaticResource AudioToolScrollThumbBrush}"
+                            CornerRadius="3"
+                            Margin="2" />
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource AudioToolScrollThumbHoverBrush}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="AudioToolScrollBar" TargetType="ScrollBar">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ScrollBar">
+                    <Grid Background="Transparent">
+                        <Track x:Name="PART_Track"
+                               Orientation="{TemplateBinding Orientation}"
+                               IsDirectionReversed="True">
+                            <Track.DecreaseRepeatButton>
+                                <RepeatButton Command="ScrollBar.PageUpCommand"
+                                              Opacity="0"
+                                              Focusable="False"
+                                              IsTabStop="False" />
+                            </Track.DecreaseRepeatButton>
+                            <Track.IncreaseRepeatButton>
+                                <RepeatButton Command="ScrollBar.PageDownCommand"
+                                              Opacity="0"
+                                              Focusable="False"
+                                              IsTabStop="False" />
+                            </Track.IncreaseRepeatButton>
+                            <Track.Thumb>
+                                <Thumb Style="{StaticResource AudioToolScrollThumb}" />
+                            </Track.Thumb>
+                        </Track>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="Orientation" Value="Vertical">
+                            <Setter Property="Width" Value="10" />
+                            <Setter Property="MinWidth" Value="10" />
+                        </Trigger>
+                        <Trigger Property="Orientation" Value="Horizontal">
+                            <Setter Property="Height" Value="10" />
+                            <Setter Property="MinHeight" Value="10" />
+                            <Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="False" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <!-- ============================================================
+         Stage 9.6 · 工作区重构新增的样式
+         ============================================================
+         顶栏（导航 / 分段按钮 / 图标按钮 / 后台任务入口）、
+         覆盖式辅助面板、轻量菜单、状态栏。
+
+         ⚠️ 依然是【全部键控】。App.xaml 里一个隐式样式都没有 ——
+            加一个隐式样式会顺着 Application.Resources 渗到每一个
+            Button / TextBox 上，把别的页面一起改掉，而且编译期不报错。
+         ============================================================ -->
+
+    <!--
+        辅助面板（音效库 / 文件列表 / 后台任务）。
+        它是一个【覆盖】在主工作区上的浮层，不是挤压主工作区的常驻栏 ——
+        所以给它一条明显的边框和一点点投影，让「它浮在上面」这件事看得出来。
+    -->
+    <Style x:Key="AudioToolPanel" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource AudioToolCardBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource AudioToolBorderStrongBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+    </Style>
+
+    <!-- 轻量弹出菜单（⋯ 更多）。比面板更紧凑，边框更亮一点。 -->
+    <Style x:Key="AudioToolMenu" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource AudioToolRaisedBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource AudioToolBorderStrongBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+    </Style>
+
+    <!-- 面板 / 菜单的标题 -->
+    <Style x:Key="AudioToolPanelTitleText" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{StaticResource AudioToolTextBrush}" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
+
+    <!-- 状态栏文字（比 muted 还轻一级，因为它常年在那儿，不该抢注意力） -->
+    <Style x:Key="AudioToolStatusText" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{StaticResource AudioToolTextMutedBrush}" />
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
+
+    <!--
+        顶栏上的普通入口（音效库 / 文件列表 / ⋯）。
+        刻意做成【没有边框的扁平按钮】：
+        顶栏上一排有边框的按钮会变成一排「卡片」，而需求 §二十
+        明确说了不要卡片泛滥。它们靠 hover 变色来表达可点。
+    -->
+    <Style x:Key="AudioToolNavButton" TargetType="Button">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{StaticResource AudioToolTextSecondaryBrush}" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="12,6" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Bd"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="6"
+                            SnapsToDevicePixels="True">
+                        <ContentPresenter Margin="{TemplateBinding Padding}"
+                                          HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="Center"
+                                          RecognizesAccessKey="True" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource AudioToolHoverBrush}" />
+                            <Setter Property="Foreground" Value="{StaticResource AudioToolTextBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource AudioToolSunkenBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.4" />
+                            <Setter Property="Cursor" Value="Arrow" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!--
+        一级工作区的分段按钮（音效包重复清理 / 精确重复）。
+        基础外观和顶栏入口一样，选中态由页面上的 DataTrigger 覆盖 ——
+        因为「选中」这件事依赖具体的绑定路径，写在主题里就得让主题
+        认识视图模型的属性名，那是不该有的耦合。
+    -->
+    <Style x:Key="AudioToolSegmentButton"
+           TargetType="Button"
+           BasedOn="{StaticResource AudioToolNavButton}">
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="Padding" Value="14,7" />
+    </Style>
+
+    <!-- 方形图标按钮（面板右上角的 ×）。 -->
+    <Style x:Key="AudioToolIconButton" TargetType="Button">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{StaticResource AudioToolTextMutedBrush}" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Width" Value="26" />
+        <Setter Property="Height" Value="26" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Bd"
+                            Background="{TemplateBinding Background}"
+                            CornerRadius="5">
+                        <ContentPresenter HorizontalAlignment="Center"
+                                          VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource AudioToolHoverBrush}" />
+                            <Setter Property="Foreground" Value="{StaticResource AudioToolTextBrush}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- 轻量菜单里的一项：文字左对齐，整行可点。 -->
+    <Style x:Key="AudioToolMenuItem"
+           TargetType="Button"
+           BasedOn="{StaticResource AudioToolNavButton}">
+        <Setter Property="HorizontalContentAlignment" Value="Left" />
+        <Setter Property="Padding" Value="12,7" />
+        <Setter Property="Foreground" Value="{StaticResource AudioToolTextBrush}" />
+    </Style>
+
+    <!--
+        顶栏右上角的「后台任务」入口。
+
+        它是这一轮里最需要克制的一个控件：三个后台任务都不跑的时候，
+        它必须几乎是【看不见】的（就是一个小点）。所以基础外观刻意
+        做得比普通导航入口更淡，忙碌状态由页面上的 DataTrigger 换成强调色。
+    -->
+    <Style x:Key="AudioToolTaskButton"
+           TargetType="Button"
+           BasedOn="{StaticResource AudioToolNavButton}">
+        <Setter Property="Foreground" Value="{StaticResource AudioToolTextMutedBrush}" />
+        <Setter Property="Padding" Value="10,6" />
+        <Setter Property="MinWidth" Value="34" />
+        <Setter Property="FontSize" Value="13" />
+    </Style>
+
+    <!--
+        一级工作区的宿主 TabControl：把页签头【完全去掉】。
+
+        页签头由顶栏那两个分段按钮代替。这么做的另一个好处是：
+        TabControl 还是 TabControl（Items 里还是那两个 TabItem，
+        现有测试里 FindFirst<TabControl> / Items[i].Header 照样有效），
+        只是不再画出那一排标签。
+    -->
+    <Style x:Key="AudioToolWorkspaceTabs" TargetType="TabControl">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TabControl">
+                    <ContentPresenter ContentSource="SelectedContent" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <!--
+        进度条。
+
+        ⚠️ 这个模板里【没有任何动画】，这是刻意的。
+
+        需求 §十七 明确禁止「无限动画 / 呼吸 / 流光 / 蚂蚁线」——
+        默认模板的 IsIndeterminate 正是一个永远在跑的动画，
+        而它在「没有任务」的时候也照样跑（这正是上一版界面上
+        「即使没有扫描也一直在动」的来源）。
+
+        这里改成：
+          · 确定态 → 强调色实心条；
+          · 不确定态 → 一条压暗的整条（配合旁边那句
+            「正在统计文件数量…」表达「在忙，但还不知道进度」）。
+        两者都不动。
+    -->
+    <Style x:Key="AudioToolProgressBar" TargetType="ProgressBar">
+        <Setter Property="Height" Value="6" />
+        <Setter Property="Background" Value="{StaticResource AudioToolSunkenBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource AudioToolAccentBrush}" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ProgressBar">
+                    <Border Background="{TemplateBinding Background}"
+                            CornerRadius="3"
+                            ClipToBounds="True">
+                        <Grid>
+                            <Rectangle x:Name="PART_Track" />
+                            <Rectangle x:Name="PART_Indicator"
+                                       HorizontalAlignment="Left"
+                                       RadiusX="3"
+                                       RadiusY="3"
+                                       Fill="{TemplateBinding Foreground}" />
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsIndeterminate" Value="True">
+                            <Setter TargetName="PART_Indicator" Property="Opacity" Value="0.28" />
+                            <Setter TargetName="PART_Indicator" Property="HorizontalAlignment" Value="Stretch" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+</ResourceDictionary>

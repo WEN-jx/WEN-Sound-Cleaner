@@ -1,0 +1,113 @@
+namespace WENSoundCleaner.Core;
+
+/// <summary>
+/// 应用的路径规划。
+///
+/// 本项目的【程序代码】与【程序数据】是完全分离的：
+///   程序代码：E:\WorkBuddy Ai\SoundCleaner\
+///   程序数据：E:\WEN Sound Cleaner Data\
+///
+/// 数据目录放在 E 盘而不是 C 盘，避免占用系统盘空间。
+/// </summary>
+public sealed class AppPaths
+{
+    /// <summary>默认的数据根目录。</summary>
+    public const string DefaultDataRoot = @"E:\WEN Sound Cleaner Data";
+
+    /// <summary>指向真实数据目录的默认实例。</summary>
+    public static AppPaths Default { get; } = new(DefaultDataRoot);
+
+    /// <summary>
+    /// 用指定的数据根目录创建路径规划。
+    /// 测试时可以传入临时目录，从而不碰真实数据。
+    /// </summary>
+    public AppPaths(string dataRoot)
+    {
+        if (string.IsNullOrWhiteSpace(dataRoot))
+        {
+            throw new ArgumentException("数据根目录不能为空。", nameof(dataRoot));
+        }
+
+        DataRoot = dataRoot;
+    }
+
+    /// <summary>数据根目录。</summary>
+    public string DataRoot { get; }
+
+    /// <summary>数据库目录。</summary>
+    public string DatabaseDirectory => Path.Combine(DataRoot, "Database");
+
+    /// <summary>数据库文件完整路径。</summary>
+    public string DatabaseFile => Path.Combine(DatabaseDirectory, "wensoundcleaner.db");
+
+    /// <summary>日志目录（Stage 2 仅建立目录，功能后续实现）。</summary>
+    public string LogsDirectory => Path.Combine(DataRoot, "Logs");
+
+    /// <summary>缓存目录（Stage 2 仅建立目录，功能后续实现）。</summary>
+    public string CacheDirectory => Path.Combine(DataRoot, "Cache");
+
+    /// <summary>备份目录（Stage 2 仅建立目录，功能后续实现）。</summary>
+    public string BackupDirectory => Path.Combine(DataRoot, "Backup");
+
+    /// <summary>
+    /// 「未完成任务进度」快照文件。
+    ///
+    /// 放在 Database 目录而不是 Cache：它不是可以随便丢的缓存 ——
+    /// 丢掉它的直接后果就是「上次扫到哪」永远找不回来了。
+    /// 和数据放一起，备份数据目录时它也会被带上。
+    /// </summary>
+    public string JobCheckpointFile => Path.Combine(DatabaseDirectory, "pending-task.json");
+
+    /// <summary>界面偏好设置文件（例如「关闭提示不再显示」）。</summary>
+    public string UiSettingsFile => Path.Combine(DatabaseDirectory, "ui-settings.json");
+
+    /// <summary>
+    /// 「Platform 任务流水账」文件（生态接入：断线恢复用）。
+    ///
+    /// ⚠️ 和 <see cref="JobCheckpointFile"/> 一样放在 Database 目录：
+    ///    它不是可以随便丢的缓存 —— 丢掉它的直接后果是
+    ///    「上次执行到一半就被杀掉的任务」永远无法被识别出来。
+    ///
+    /// ⚠️ 未接入 Platform 时这个文件【永远不会被创建】。
+    /// </summary>
+    public string PlatformTaskJournalFile => Path.Combine(DatabaseDirectory, "platform-tasks.json");
+
+    /// <summary>
+    /// 「音频库状态快照」目录。
+    ///
+    /// 单独一个目录而不是塞进 Database：它是一份**派生数据** ——
+    /// 删掉它程序照常运行（只是下次启动少做一次变动检测），
+    /// 所以不该和数据库文件混在一起，免得有人以为它和数据同等重要。
+    /// </summary>
+    public string SnapshotDirectory => Path.Combine(DataRoot, "Snapshot");
+
+    /// <summary>
+    /// 「音频库状态快照」文件（启动变动检测用）。
+    ///
+    /// ⚠️ 它是 JSON 文件，**不是数据库表** —— 加表/加列会动到用户真实数据的结构，
+    /// 而这份快照随时可以丢弃重建，没有那个必要。
+    /// </summary>
+    public string LibraryStateFile => Path.Combine(SnapshotDirectory, "latest.snapshot.json");
+
+    /// <summary>需要存在的全部目录，顺序为从外到内。</summary>
+    public IReadOnlyList<string> AllDirectories =>
+    [
+        DataRoot,
+        DatabaseDirectory,
+        LogsDirectory,
+        CacheDirectory,
+        BackupDirectory,
+        SnapshotDirectory,
+    ];
+
+    /// <summary>
+    /// 建立数据目录结构。可以重复调用，目录已存在时不会报错。
+    /// </summary>
+    public void EnsureDirectoriesCreated()
+    {
+        foreach (var directory in AllDirectories)
+        {
+            Directory.CreateDirectory(directory);
+        }
+    }
+}

@@ -1,0 +1,143 @@
+<Window x:Class="WENSoundCleaner.App.RestoreResultWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d"
+        Title="恢复结果"
+        Width="840" Height="600"
+        MinWidth="640" MinHeight="440"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False">
+
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+    </Window.Resources>
+
+    <!--
+        ============================================================
+        恢复结果
+        ============================================================
+        这里报的是【实际】结果：
+          · 已恢复 —— 文件真的回到了原路径，数据库状态也改回「正常」；
+          · 失败 —— 试过了，搬不动（被占用 / 没权限 / 大小对不上）；
+          · 跳过 —— 试都没试（原位置已经有文件了、状态已经不是 DELETED）；
+          · 未处理 —— 取消之后没轮到的，保持原状。
+
+        没成功的项全部列在下面，逐条给出原因 ——
+        它们【仍然在回收站里】，用户可以稍后再试一次。
+    -->
+
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0"
+                   x:Name="RestoreResultHeadlineText"
+                   Text="{Binding HeadlineText}"
+                   FontSize="16"
+                   FontWeight="SemiBold"
+                   TextWrapping="Wrap" />
+
+        <Grid Grid.Row="1" Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <TextBlock Grid.Row="0" Grid.Column="0" Text="已恢复到原位置" Width="150" Margin="0,0,8,4" />
+            <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Margin="0,0,0,4">
+                <TextBlock x:Name="RestoreResultRestoredCountText" Text="{Binding RestoredCountText}" FontWeight="SemiBold" />
+                <TextBlock Text="　合计 " Foreground="Gray" />
+                <TextBlock x:Name="RestoreResultRestoredBytesText" Text="{Binding RestoredBytesText}" FontWeight="SemiBold" />
+            </StackPanel>
+
+            <TextBlock Grid.Row="1" Grid.Column="0" Text="失败" Width="150" Margin="0,0,8,4" />
+            <TextBlock Grid.Row="1" Grid.Column="1"
+                       x:Name="RestoreResultFailedCountText"
+                       Text="{Binding FailedCountText}" Margin="0,0,0,4" />
+
+            <TextBlock Grid.Row="2" Grid.Column="0" Text="跳过（原位置已有文件）" Width="150" Margin="0,0,8,4" />
+            <TextBlock Grid.Row="2" Grid.Column="1"
+                       x:Name="RestoreResultSkippedCountText"
+                       Text="{Binding SkippedCountText}" Margin="0,0,0,4" />
+
+            <TextBlock Grid.Row="3" Grid.Column="0" Text="未处理（已取消）" Width="150" Margin="0,0,8,4" />
+            <TextBlock Grid.Row="3" Grid.Column="1"
+                       x:Name="RestoreResultNotProcessedCountText"
+                       Text="{Binding NotProcessedCountText}" Margin="0,0,0,4" />
+
+            <TextBlock Grid.Row="4" Grid.Column="1"
+                       x:Name="RestoreResultCancelledText"
+                       Text="{Binding CancelledText}"
+                       Foreground="#A05000"
+                       TextWrapping="Wrap" />
+        </Grid>
+
+        <!-- 补建目录的说明（有才显示） -->
+        <TextBlock Grid.Row="2"
+                   x:Name="RestoreResultCreatedDirectoryText"
+                   Text="{Binding CreatedDirectoryText}"
+                   Margin="0,10,0,0"
+                   Foreground="Gray"
+                   TextWrapping="Wrap"
+                   Visibility="{Binding HasCreatedDirectory, Converter={StaticResource BoolToVisibility}}" />
+
+        <TextBlock Grid.Row="3"
+                   x:Name="RestoreResultIssuesNoteText"
+                   Text="{Binding IssuesNoteText}"
+                   Margin="0,10,0,4"
+                   Foreground="Gray" />
+
+        <!-- 没成功的项：逐条给出原因 -->
+        <DataGrid Grid.Row="4"
+                  x:Name="RestoreIssueDataGrid"
+                  ItemsSource="{Binding Issues}"
+                  AutoGenerateColumns="False"
+                  IsReadOnly="True"
+                  CanUserAddRows="False"
+                  EnableRowVirtualization="True"
+                  VirtualizingPanel.IsVirtualizing="True"
+                  VirtualizingPanel.VirtualizationMode="Recycling"
+                  HeadersVisibility="Column"
+                  GridLinesVisibility="Horizontal">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="结果" Binding="{Binding OutcomeText}" Width="70" />
+                <DataGridTextColumn Header="文件名" Binding="{Binding Filename}" Width="2*" />
+                <DataGridTextColumn Header="原因" Binding="{Binding Reason}" Width="2*" />
+                <DataGridTextColumn Header="原路径" Binding="{Binding OriginalPath}" Width="3*">
+                    <DataGridTextColumn.ElementStyle>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                            <Setter Property="ToolTip" Value="{Binding OriginalPath}" />
+                        </Style>
+                    </DataGridTextColumn.ElementStyle>
+                </DataGridTextColumn>
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <StackPanel Grid.Row="5" Margin="0,14,0,0">
+            <TextBlock Text="{Binding BatchIdText}" FontSize="11" Foreground="Gray" />
+            <Button x:Name="CloseRestoreResultButton"
+                    Content="关闭"
+                    Padding="18,6"
+                    Margin="0,8,0,0"
+                    HorizontalAlignment="Right"
+                    IsCancel="True"
+                    Click="CloseButton_Click" />
+        </StackPanel>
+    </Grid>
+</Window>

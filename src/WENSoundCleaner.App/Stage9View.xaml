@@ -1,0 +1,1073 @@
+﻿<UserControl x:Class="WENSoundCleaner.App.Stage9View"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d">
+
+    <!--
+        ============================================================
+        音效包重复清理（Stage 9.3 · 深色专业版式）+ 空文件夹清理
+        ============================================================
+
+        【这个面板上有两个互相独立的功能区】
+
+          左（大）：音效包重复清理 —— 音效包级
+              A / B 不是用户扫出来的，而是【算出来的】。链路是单向的：
+
+                  扫描 → 算 Hash → 精确重复（哪些 Hash 有多份）
+                    → DuplicateFilePair   （具体哪两个文件重复）
+                    → SoundPackagePair    （按父文件夹聚合成包对）
+                    → 本面板
+
+              所以这里【没有】「选择文件夹」「扫描」这样的入口。
+
+        ============================================================
+        【信息的层级 —— 这一版重做的全部理由】
+        ============================================================
+        用户进入这个页面要按顺序回答四个问题，界面的视觉重量
+        必须【严格】按这个顺序递减：
+
+            ① 这两个音效库分别是什么          ← 两张库卡片
+            ② 它们是什么关系                  ← 关系卡（最醒目的一行字）
+            ③ 差在哪、差多少                  ← 四张统计卡片
+            ④ 要不要整理、往哪个方向          ← 底部最终行动区
+
+        上一版的问题是这四件事【被平铺成了五段编号小节】，
+        每一段的字重差不多，用户看不出哪个才是重点；
+        而且一进页面先看到的是一整排操作项（视图 / 过滤 / 每页 / 分析），
+        以及一张文件表格 —— 「关系」反而被埋在了中间。
+
+        这一版：
+          · 「关系」是一行 22px 的结论，是整页唯一的视觉中心；
+          · 文件清单默认【不出现】，点「查看详情」才展开；
+          · 删除整个音效包被单独隔离到「危险操作」区，
+            不和「看一眼」「改方向」这些普通动作混在一起。
+
+        ============================================================
+        【⚠️ 本面板上【没有】任何文件级的决定按钮】
+        ============================================================
+        没有「保留 A / 保留 B / 删除某一个文件」。
+        本面板讨论的是「两个音效包的关系」；「某一个同名文件留哪一份」
+        是【文件级】的问题，属于「精确重复」那一页
+        （那里才有 Hash、大小、路径、音频参数和 [保留 A] [保留 B]）。
+
+        删除的对象永远是【整个音效包文件夹】——
+        本文件里没有任何「删除某个音频文件」的入口。
+
+        ============================================================
+        【配色】
+        ============================================================
+        深灰黑底（不是纯黑）、卡片亮一级、边框极轻、圆角 8px、
+        只有一个强调色（蓝）。状态色（绿 / 琥珀 / 红）只用在小面积上：
+        统计卡片上的图标和数字。
+
+        所有样式都来自 Themes/AudioToolTheme.xaml，而且全部是【键控】的 ——
+        这一页是深色，别的页面仍然是浅色，互不影响。
+
+        ⚠️ 本文件里唯一能删的东西是【目录】。
+    -->
+
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Themes/AudioToolTheme.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <BooleanToVisibilityConverter x:Key="BoolToVis" />
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <Grid Background="{StaticResource AudioToolBackgroundBrush}">
+
+        <!-- ============================================================
+             左：音效包重复清理
+
+             ⚠️ Stage 9.6 之前这里是「左对比 + 右空文件夹」两列。
+             空文件夹已经搬去它自己的工具页（顶栏 ⋯ 更多 → 工具），
+             所以这一页现在是【单列】—— 主工作区不再被一条 330px 的
+             低频工具永久削掉四分之一。
+             ============================================================ -->
+        <Grid Margin="10">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="2*" MinHeight="150" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="3*" MinHeight="220" />
+            </Grid.RowDefinitions>
+
+            <!-- ===== 顶部：页面标题 + 唯一的分析入口 ===== -->
+            <Border Grid.Row="0" Style="{StaticResource AudioToolCard}" Padding="14,12">
+                <StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="音效包重复清理"
+                                       Style="{StaticResource AudioToolPageTitleText}" />
+                            <TextBlock Text="比较两个音效库的内容关系，决定把哪一个作为最终音效库。"
+                                       Style="{StaticResource AudioToolMutedText}"
+                                       Margin="0,3,0,0" />
+                        </StackPanel>
+
+                        <Button x:Name="AnalyzePackagePairsButton"
+                                Grid.Column="1"
+                                Content="分析重复音效包"
+                                Style="{StaticResource AudioToolAccentButton}"
+                                VerticalAlignment="Center"
+                                IsEnabled="{Binding Packages.CanAnalyze}"
+                                Click="AnalyzePackagePairsButton_Click"
+                                ToolTip="从【精确重复】已经算好的结果里聚合出音效包对。不会重新扫描磁盘，也不会重算 Hash。" />
+                    </Grid>
+
+                    <TextBlock Text="{Binding Packages.SummaryText}"
+                               Style="{StaticResource AudioToolSecondaryText}"
+                               Margin="0,10,0,0" />
+
+                    <TextBlock x:Name="PackageAnalysisStatusText"
+                               Text="{Binding Packages.StatusText}"
+                               Style="{StaticResource AudioToolMutedText}"
+                               Margin="0,3,0,0" />
+                </StackPanel>
+            </Border>
+
+            <!-- ===== 选择要对比的两个音效库 ===== -->
+            <Border Grid.Row="1" Style="{StaticResource AudioToolCard}" Padding="12,10" Margin="0,8,0,0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!--
+                        工具条刻意做得很轻：这些都是「怎么翻这个列表」的开关，
+                        不是用户进来要做的决定。所以字号 11、颜色灰、控件很小。
+                    -->
+                    <Grid Grid.Row="0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock Grid.Column="0"
+                                   Text="选择要对比的两个音效库"
+                                   Style="{StaticResource AudioToolSectionLabelText}"
+                                   VerticalAlignment="Center" />
+
+                        <StackPanel Grid.Column="2" Orientation="Horizontal">
+                            <RadioButton x:Name="PackageViewRadio"
+                                         Content="按音效包"
+                                         GroupName="PackagePairViewMode"
+                                         VerticalAlignment="Center"
+                                         Style="{StaticResource AudioToolRadioButton}"
+                                         IsChecked="{Binding Packages.IsPackageView, Mode=TwoWay}"
+                                         ToolTip="一行一个包。点进去看它和哪些包重复。" />
+
+                            <RadioButton x:Name="PairViewRadio"
+                                         Content="按音效包对"
+                                         GroupName="PackagePairViewMode"
+                                         Margin="4,0,0,0"
+                                         VerticalAlignment="Center"
+                                         Style="{StaticResource AudioToolRadioButton}"
+                                         IsChecked="{Binding Packages.IsPairView, Mode=TwoWay}"
+                                         ToolTip="一行一对包，直接看 A ↔ B。" />
+
+                            <TextBlock Text="过滤"
+                                       Style="{StaticResource AudioToolMutedText}"
+                                       VerticalAlignment="Center"
+                                       Margin="14,0,6,0" />
+
+                            <TextBox x:Name="PackageFilterBox"
+                                     Width="140"
+                                     Style="{StaticResource AudioToolTextBox}"
+                                     Text="{Binding Packages.FilterText, UpdateSourceTrigger=PropertyChanged}"
+                                     ToolTip="按包名或完整路径过滤（只影响显示，不影响分析结果）" />
+
+                            <TextBlock Text="每页"
+                                       Style="{StaticResource AudioToolMutedText}"
+                                       VerticalAlignment="Center"
+                                       Margin="10,0,6,0" />
+
+                            <ComboBox x:Name="PackagePageSizeBox"
+                                      Width="74"
+                                      Style="{StaticResource AudioToolComboBox}"
+                                      ItemsSource="{Binding Packages.PageSizeOptions}"
+                                      SelectedItem="{Binding Packages.PageSize, Mode=TwoWay}"
+                                      ToolTip="每页显示多少行。12,952 个包对不会一次性变成界面行。" />
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid Grid.Row="1" Margin="0,8,0,0">
+
+                        <!-- 包视图：包列表 + 对手列表 -->
+                        <Grid Visibility="{Binding Packages.IsPackageView, Converter={StaticResource BoolToVis}}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="10" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <DockPanel Grid.Column="0">
+                                <TextBlock DockPanel.Dock="Top"
+                                           Text="有跨包重复的音效包"
+                                           Style="{StaticResource AudioToolMutedText}"
+                                           FontWeight="SemiBold"
+                                           Margin="2,0,0,4" />
+
+                                <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,6,0,0">
+                                    <Button Content="首页" Style="{StaticResource AudioToolSubtleButton}" Click="FirstPackagePageButton_Click" />
+                                    <Button Content="上一页" Style="{StaticResource AudioToolSubtleButton}" Margin="4,0,0,0" Click="PreviousPackagePageButton_Click" />
+                                    <Button Content="下一页" Style="{StaticResource AudioToolSubtleButton}" Margin="4,0,0,0" Click="NextPackagePageButton_Click" />
+                                    <Button Content="末页" Style="{StaticResource AudioToolSubtleButton}" Margin="4,0,0,0" Click="LastPackagePageButton_Click" />
+                                    <TextBlock Text="{Binding Packages.PackagePageText}"
+                                               Style="{StaticResource AudioToolMutedText}"
+                                               VerticalAlignment="Center"
+                                               Margin="10,0,0,0" />
+                                </StackPanel>
+
+                                <Border Style="{StaticResource AudioToolSunkenCard}">
+                                    <ListView x:Name="PackageSummaryList"
+                                              Style="{StaticResource AudioToolListView}"
+                                              ItemsSource="{Binding Packages.Packages}"
+                                              SelectedItem="{Binding Packages.SelectedPackage, Mode=TwoWay}"
+                                              ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                        <ListView.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid Margin="0,2">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <StackPanel Grid.Column="0">
+                                                        <TextBlock Text="{Binding Name}"
+                                                                   Style="{StaticResource AudioToolBodyText}"
+                                                                   FontWeight="SemiBold"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   TextWrapping="NoWrap"
+                                                                   ToolTip="{Binding PackagePath}" />
+                                                        <TextBlock Text="{Binding SummaryText}"
+                                                                   Style="{StaticResource AudioToolMutedText}"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   TextWrapping="NoWrap" />
+                                                    </StackPanel>
+
+                                                    <Button Grid.Column="1"
+                                                            Content="打开"
+                                                            Style="{StaticResource AudioToolSubtleButton}"
+                                                            Margin="8,0,0,0"
+                                                            VerticalAlignment="Center"
+                                                            Tag="{Binding PackagePath}"
+                                                            Click="OpenFolderButton_Click" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ListView.ItemTemplate>
+                                    </ListView>
+                                </Border>
+                            </DockPanel>
+
+                            <DockPanel Grid.Column="2">
+                                <TextBlock DockPanel.Dock="Top"
+                                           Text="{Binding Packages.PartnerHeaderText}"
+                                           Style="{StaticResource AudioToolMutedText}"
+                                           FontWeight="SemiBold"
+                                           Margin="2,0,0,4" />
+
+                                <Border Style="{StaticResource AudioToolSunkenCard}">
+                                    <ListView x:Name="PackagePartnerList"
+                                              Style="{StaticResource AudioToolListView}"
+                                              ItemsSource="{Binding Packages.Partners}"
+                                              SelectedItem="{Binding Packages.SelectedPartner, Mode=TwoWay}"
+                                              ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                        <ListView.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid Margin="0,2">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <StackPanel Grid.Column="0">
+                                                        <TextBlock Text="{Binding SummaryText}"
+                                                                   Style="{StaticResource AudioToolBodyText}"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   TextWrapping="NoWrap" />
+                                                        <TextBlock Text="{Binding OverlapText}"
+                                                                   Style="{StaticResource AudioToolMutedText}"
+                                                                   Foreground="{StaticResource AudioToolWarnBrush}"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   TextWrapping="NoWrap" />
+                                                    </StackPanel>
+
+                                                    <Button Grid.Column="1"
+                                                            Content="打开"
+                                                            Style="{StaticResource AudioToolSubtleButton}"
+                                                            Margin="8,0,0,0"
+                                                            VerticalAlignment="Center"
+                                                            Tag="{Binding PackagePathB}"
+                                                            Click="OpenFolderButton_Click" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ListView.ItemTemplate>
+                                    </ListView>
+                                </Border>
+                            </DockPanel>
+                        </Grid>
+
+                        <!-- 包对视图：一行一对 -->
+                        <DockPanel Visibility="{Binding Packages.IsPairView, Converter={StaticResource BoolToVis}}">
+                            <TextBlock DockPanel.Dock="Top"
+                                       Text="有重复关系的音效包对"
+                                       Style="{StaticResource AudioToolMutedText}"
+                                       FontWeight="SemiBold"
+                                       Margin="2,0,0,4" />
+
+                            <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,6,0,0">
+                                <Button Content="首页" Style="{StaticResource AudioToolSubtleButton}" Click="FirstPairPageButton_Click" />
+                                <Button Content="上一页" Style="{StaticResource AudioToolSubtleButton}" Margin="4,0,0,0" Click="PreviousPairPageButton_Click" />
+                                <Button Content="下一页" Style="{StaticResource AudioToolSubtleButton}" Margin="4,0,0,0" Click="NextPairPageButton_Click" />
+                                <Button Content="末页" Style="{StaticResource AudioToolSubtleButton}" Margin="4,0,0,0" Click="LastPairPageButton_Click" />
+                                <TextBlock Text="{Binding Packages.PairPageText}"
+                                           Style="{StaticResource AudioToolMutedText}"
+                                           VerticalAlignment="Center"
+                                           Margin="10,0,0,0" />
+                            </StackPanel>
+
+                            <Border Style="{StaticResource AudioToolSunkenCard}">
+                                <ListView x:Name="PackagePairList"
+                                          Style="{StaticResource AudioToolListView}"
+                                          ItemsSource="{Binding Packages.Pairs}"
+                                          SelectedItem="{Binding Packages.SelectedPair, Mode=TwoWay}"
+                                          ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                    <ListView.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,2">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <StackPanel Grid.Column="0">
+                                                    <TextBlock Text="{Binding SummaryText}"
+                                                               Style="{StaticResource AudioToolBodyText}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               TextWrapping="NoWrap" />
+                                                    <TextBlock Text="{Binding OverlapText}"
+                                                               Style="{StaticResource AudioToolMutedText}"
+                                                               Foreground="{StaticResource AudioToolWarnBrush}" />
+                                                </StackPanel>
+
+                                                <Button Grid.Column="1"
+                                                        Content="打开 A"
+                                                        Style="{StaticResource AudioToolSubtleButton}"
+                                                        Margin="8,0,0,0"
+                                                        VerticalAlignment="Center"
+                                                        Tag="{Binding PackagePathA}"
+                                                        Click="OpenFolderButton_Click" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListView.ItemTemplate>
+                                </ListView>
+                            </Border>
+                        </DockPanel>
+                    </Grid>
+                </Grid>
+            </Border>
+
+            <GridSplitter Grid.Row="2"
+                          Height="8"
+                          HorizontalAlignment="Stretch"
+                          Background="Transparent"
+                          ResizeBehavior="PreviousAndNext" />
+
+            <!-- ============================================================
+                 对比区：① 两个音效库 → ② 关系 → ③ 差异统计 → ④ 最终行动
+                 ============================================================ -->
+            <ScrollViewer Grid.Row="3"
+                          Margin="0,4,0,0"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="0,0,6,0">
+
+                    <!-- 还没选一对包时的空状态 -->
+                    <Border Padding="28,34" HorizontalAlignment="Stretch">
+                        <Border.Style>
+                            <Style TargetType="Border" BasedOn="{StaticResource AudioToolCard}">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Packages.HasComparison}" Value="False">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <StackPanel HorizontalAlignment="Center">
+                            <TextBlock Text="还没有选择要对比的两个音效库"
+                                       Style="{StaticResource AudioToolSecondaryText}"
+                                       HorizontalAlignment="Center" />
+                            <TextBlock Text="先点上面的「分析重复音效包」，再从列表里选一对。"
+                                       Style="{StaticResource AudioToolMutedText}"
+                                       Margin="0,6,0,0"
+                                       HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+
+                    <StackPanel Visibility="{Binding Packages.HasComparison, Converter={StaticResource BoolToVis}}">
+
+                        <TextBlock x:Name="ComparisonTitleText"
+                                   Text="{Binding Packages.ComparisonTitleText}"
+                                   Style="{StaticResource AudioToolSectionLabelText}"
+                                   Margin="2,0,0,0" />
+
+                        <!-- ============================================================
+                             ① 两个音效库
+                             ============================================================ -->
+                        <TextBlock Text="① 两个音效库"
+                                   Style="{StaticResource AudioToolSectionLabelText}"
+                                   Margin="2,10,0,0" />
+
+                        <Grid Margin="0,6,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="72" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- A 侧 -->
+                            <Border Grid.Column="0" Style="{StaticResource AudioToolCard}" Padding="14,12">
+                                <StackPanel DataContext="{Binding Packages.SideA}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <Path Grid.Column="0"
+                                              Width="17"
+                                              Height="17"
+                                              Stretch="Uniform"
+                                              VerticalAlignment="Center"
+                                              Fill="{StaticResource AudioToolAccentBrush}"
+                                              Data="M 1,4.5 C 1,3.7 1.7,3 2.5,3 L 6,3 L 8,5 L 13.5,5 C 14.3,5 15,5.7 15,6.5 L 15,12.5 C 15,13.3 14.3,14 13.5,14 L 2.5,14 C 1.7,14 1,13.3 1,12.5 Z" />
+
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{Binding Title}"
+                                                   Style="{StaticResource AudioToolMutedText}"
+                                                   VerticalAlignment="Center"
+                                                   Margin="8,0,0,0" />
+
+                                        <Border Grid.Column="2"
+                                                Background="{StaticResource AudioToolAccentSoftBrush}"
+                                                BorderBrush="{StaticResource AudioToolAccentBorderBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="5"
+                                                Padding="8,1"
+                                                VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding SideLabel}"
+                                                       Style="{StaticResource AudioToolMutedText}"
+                                                       Foreground="{StaticResource AudioToolAccentBrush}"
+                                                       FontWeight="SemiBold" />
+                                        </Border>
+                                    </Grid>
+
+                                    <!-- 文件夹名是这一块的主体 -->
+                                    <TextBlock Text="{Binding Name}"
+                                               Style="{StaticResource AudioToolCardTitleText}"
+                                               FontSize="15"
+                                               Margin="0,10,0,0"
+                                               ToolTip="{Binding FullPath}" />
+
+                                    <StackPanel Orientation="Horizontal" Margin="0,7,0,0">
+                                        <TextBlock Text="{Binding FileCountText}"
+                                                   Style="{StaticResource AudioToolStatLabelText}" />
+                                        <TextBlock Text="  ·  "
+                                                   Style="{StaticResource AudioToolMutedText}"
+                                                   VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding TotalSizeText}"
+                                                   Style="{StaticResource AudioToolStatLabelText}" />
+                                    </StackPanel>
+
+                                    <TextBlock Text="{Binding HashedFileCountText}"
+                                               Style="{StaticResource AudioToolMutedText}"
+                                               Margin="0,3,0,0" />
+
+                                    <TextBlock Text="{Binding FormatText}"
+                                               Style="{StaticResource AudioToolMutedText}"
+                                               Margin="0,3,0,0" />
+
+                                    <!--
+                                        路径是【次要】信息：小字、灰、单行截断。
+                                        它不该成为卡片的视觉主体 —— 用户认包靠的是名字。
+                                    -->
+                                    <TextBlock Text="{Binding FullPath}"
+                                               Style="{StaticResource AudioToolMutedText}"
+                                               TextTrimming="CharacterEllipsis"
+                                               TextWrapping="NoWrap"
+                                               Margin="0,9,0,0"
+                                               ToolTip="{Binding FullPath}" />
+
+                                    <Button Content="打开文件夹 ↗"
+                                            Style="{StaticResource AudioToolSubtleButton}"
+                                            HorizontalAlignment="Left"
+                                            Margin="0,9,0,0"
+                                            IsEnabled="{Binding HasPath}"
+                                            Tag="{Binding FullPath}"
+                                            Click="OpenFolderButton_Click" />
+                                </StackPanel>
+                            </Border>
+
+                            <!-- 中间的连接符：提示这两张卡片是「被比较的两方」 -->
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Center">
+                                <Path Stroke="{StaticResource AudioToolTextMutedBrush}"
+                                      StrokeThickness="1.4"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      HorizontalAlignment="Center"
+                                      Data="M 0,6 L 26,6 M 5,2 L 0,6 L 5,10 M 21,2 L 26,6 L 21,10" />
+                                <TextBlock Text="关系"
+                                           Style="{StaticResource AudioToolMutedText}"
+                                           HorizontalAlignment="Center"
+                                           Margin="0,6,0,0" />
+                            </StackPanel>
+
+                            <!-- B 侧 -->
+                            <Border Grid.Column="2" Style="{StaticResource AudioToolCard}" Padding="14,12">
+                                <StackPanel DataContext="{Binding Packages.SideB}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <Path Grid.Column="0"
+                                              Width="17"
+                                              Height="17"
+                                              Stretch="Uniform"
+                                              VerticalAlignment="Center"
+                                              Fill="{StaticResource AudioToolAccentBrush}"
+                                              Data="M 1,4.5 C 1,3.7 1.7,3 2.5,3 L 6,3 L 8,5 L 13.5,5 C 14.3,5 15,5.7 15,6.5 L 15,12.5 C 15,13.3 14.3,14 13.5,14 L 2.5,14 C 1.7,14 1,13.3 1,12.5 Z" />
+
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{Binding Title}"
+                                                   Style="{StaticResource AudioToolMutedText}"
+                                                   VerticalAlignment="Center"
+                                                   Margin="8,0,0,0" />
+
+                                        <Border Grid.Column="2"
+                                                Background="{StaticResource AudioToolAccentSoftBrush}"
+                                                BorderBrush="{StaticResource AudioToolAccentBorderBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="5"
+                                                Padding="8,1"
+                                                VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding SideLabel}"
+                                                       Style="{StaticResource AudioToolMutedText}"
+                                                       Foreground="{StaticResource AudioToolAccentBrush}"
+                                                       FontWeight="SemiBold" />
+                                        </Border>
+                                    </Grid>
+
+                                    <TextBlock Text="{Binding Name}"
+                                               Style="{StaticResource AudioToolCardTitleText}"
+                                               FontSize="15"
+                                               Margin="0,10,0,0"
+                                               ToolTip="{Binding FullPath}" />
+
+                                    <StackPanel Orientation="Horizontal" Margin="0,7,0,0">
+                                        <TextBlock Text="{Binding FileCountText}"
+                                                   Style="{StaticResource AudioToolStatLabelText}" />
+                                        <TextBlock Text="  ·  "
+                                                   Style="{StaticResource AudioToolMutedText}"
+                                                   VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding TotalSizeText}"
+                                                   Style="{StaticResource AudioToolStatLabelText}" />
+                                    </StackPanel>
+
+                                    <TextBlock Text="{Binding HashedFileCountText}"
+                                               Style="{StaticResource AudioToolMutedText}"
+                                               Margin="0,3,0,0" />
+
+                                    <TextBlock Text="{Binding FormatText}"
+                                               Style="{StaticResource AudioToolMutedText}"
+                                               Margin="0,3,0,0" />
+
+                                    <TextBlock Text="{Binding FullPath}"
+                                               Style="{StaticResource AudioToolMutedText}"
+                                               TextTrimming="CharacterEllipsis"
+                                               TextWrapping="NoWrap"
+                                               Margin="0,9,0,0"
+                                               ToolTip="{Binding FullPath}" />
+
+                                    <Button Content="打开文件夹 ↗"
+                                            Style="{StaticResource AudioToolSubtleButton}"
+                                            HorizontalAlignment="Left"
+                                            Margin="0,9,0,0"
+                                            IsEnabled="{Binding HasPath}"
+                                            Tag="{Binding FullPath}"
+                                            Click="OpenFolderButton_Click" />
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+
+                        <!-- ============================================================
+                             ② 关系 —— 整页的视觉中心
+                             ============================================================ -->
+                        <TextBlock Text="② 关系"
+                                   Style="{StaticResource AudioToolSectionLabelText}"
+                                   Margin="2,14,0,0" />
+
+                        <Border Background="{StaticResource AudioToolAccentSoftBrush}"
+                                BorderBrush="{StaticResource AudioToolAccentBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="18,16"
+                                Margin="0,6,0,0"
+                                SnapsToDevicePixels="True">
+                            <StackPanel>
+                                <TextBlock x:Name="RelationTitleText"
+                                           Text="{Binding Packages.RelationTitleText}"
+                                           Style="{StaticResource AudioToolRelationTitleText}" />
+
+                                <TextBlock x:Name="RelationExplanationText"
+                                           Text="{Binding Packages.RelationExplanationText}"
+                                           Style="{StaticResource AudioToolSecondaryText}"
+                                           FontSize="13"
+                                           Margin="0,8,0,0" />
+
+                                <TextBlock x:Name="CertaintyNoteText"
+                                           Text="{Binding Packages.CertaintyNoteText}"
+                                           Style="{StaticResource AudioToolBodyText}"
+                                           FontSize="11"
+                                           Foreground="{StaticResource AudioToolWarnBrush}"
+                                           Margin="0,10,0,0"
+                                           Visibility="{Binding Packages.HasCertaintyNote, Converter={StaticResource BoolToVis}}" />
+
+                                <!--
+                                    文件完整度是【关系】的一部分，不是另一段独立信息：
+                                    「谁更全」只有在包含关系成立时才说得出口。
+                                    所以它挂在这张卡片的下面，而不是另起一节。
+                                -->
+                                <Border BorderBrush="{StaticResource AudioToolAccentBorderBrush}"
+                                        BorderThickness="0,1,0,0"
+                                        Padding="0,12,0,0"
+                                        Margin="0,14,0,0">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Packages.CompletenessTitleText}"
+                                                   Style="{StaticResource AudioToolSectionLabelText}" />
+
+                                        <TextBlock x:Name="CompletenessText"
+                                                   Text="{Binding Packages.CompletenessText}"
+                                                   Style="{StaticResource AudioToolBodyText}"
+                                                   Margin="0,5,0,0" />
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- ============================================================
+                             ③ 差异统计：四张小卡片（不是一张大表格）
+                             ============================================================ -->
+                        <TextBlock Text="③ 差异统计"
+                                   Style="{StaticResource AudioToolSectionLabelText}"
+                                   Margin="2,14,0,0" />
+
+                        <Border Style="{StaticResource AudioToolCard}" Padding="12,12" Margin="0,6,0,0">
+                            <StackPanel>
+                                <!--
+                                    四张卡片：大数字在上、名称在中、一句解释在下。
+                                    ⚠️ 这一行是「有多少相同 / 独有 / 冲突」的唯一入口，
+                                    所以它必须在默认视图里就完整可见。
+                                -->
+                                <ItemsControl x:Name="StatCards"
+                                              ItemsSource="{Binding Packages.Categories}"
+                                              Margin="0,0,-8,0">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <UniformGrid Rows="1" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border x:Name="StatCard"
+                                                    Style="{StaticResource AudioToolInnerCard}"
+                                                    Margin="0,0,8,0"
+                                                    Padding="12,10">
+                                                <StackPanel>
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <TextBlock x:Name="StatIcon"
+                                                                   Text="{Binding IconText}"
+                                                                   Style="{StaticResource AudioToolBodyText}"
+                                                                   FontWeight="SemiBold"
+                                                                   TextWrapping="NoWrap"
+                                                                   VerticalAlignment="Center" />
+                                                        <TextBlock Text="{Binding TitleText}"
+                                                                   Style="{StaticResource AudioToolStatLabelText}"
+                                                                   Margin="6,0,0,0"
+                                                                   VerticalAlignment="Center" />
+                                                    </StackPanel>
+
+                                                    <TextBlock x:Name="StatNumber"
+                                                               Text="{Binding CountDisplay}"
+                                                               Style="{StaticResource AudioToolStatNumberText}"
+                                                               Margin="0,5,0,0" />
+
+                                                    <TextBlock Text="{Binding CaptionText}"
+                                                               Style="{StaticResource AudioToolStatCaptionText}"
+                                                               Margin="0,1,0,0" />
+                                                </StackPanel>
+                                            </Border>
+
+                                            <DataTemplate.Triggers>
+                                                <DataTrigger Binding="{Binding AccentKey}" Value="Ok">
+                                                    <Setter TargetName="StatIcon" Property="Foreground" Value="{StaticResource AudioToolOkBrush}" />
+                                                    <Setter TargetName="StatNumber" Property="Foreground" Value="{StaticResource AudioToolOkBrush}" />
+                                                </DataTrigger>
+
+                                                <DataTrigger Binding="{Binding AccentKey}" Value="Warn">
+                                                    <Setter TargetName="StatIcon" Property="Foreground" Value="{StaticResource AudioToolWarnBrush}" />
+                                                    <Setter TargetName="StatNumber" Property="Foreground" Value="{StaticResource AudioToolWarnBrush}" />
+                                                </DataTrigger>
+
+                                                <DataTrigger Binding="{Binding AccentKey}" Value="Danger">
+                                                    <Setter TargetName="StatIcon" Property="Foreground" Value="{StaticResource AudioToolDangerBrush}" />
+                                                    <Setter TargetName="StatNumber" Property="Foreground" Value="{StaticResource AudioToolDangerBrush}" />
+                                                </DataTrigger>
+
+                                                <!--
+                                                    ⚠️ 数量是 0 的时候数字用灰的。
+                                                    「内容冲突 0」如果也是红的，用户会以为出了问题。
+                                                -->
+                                                <DataTrigger Binding="{Binding Count}" Value="0">
+                                                    <Setter TargetName="StatNumber" Property="Foreground" Value="{StaticResource AudioToolTextMutedBrush}" />
+                                                </DataTrigger>
+                                            </DataTemplate.Triggers>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+
+                                <!-- 音频信息还没读过 —— 必须说出来，不能装作一致 -->
+                                <TextBlock x:Name="MetadataNoteText"
+                                           Text="{Binding Packages.MetadataNoteText}"
+                                           Style="{StaticResource AudioToolBodyText}"
+                                           FontSize="11"
+                                           Foreground="{StaticResource AudioToolTextSecondaryBrush}"
+                                           Margin="0,10,0,0"
+                                           Visibility="{Binding Packages.HasMetadataNote, Converter={StaticResource BoolToVis}}" />
+
+                                <!--
+                                    ⚠️ 详情默认【收起】。
+                                    用户第一眼要看到的是「这两个音效库是什么关系」，
+                                    而不是一屏文件。点开之后列的也只是只读清单 ——
+                                    这里【没有】任何文件级的决定按钮。
+                                -->
+                                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                    <Button x:Name="ToggleDetailsButton"
+                                            Content="{Binding Packages.DetailsButtonText}"
+                                            Style="{StaticResource AudioToolButton}"
+                                            IsEnabled="{Binding Packages.HasDetails}"
+                                            Click="ToggleDetailsButton_Click"
+                                            ToolTip="默认只显示上面的四个数字。点开才列出具体文件 —— 而且这里不处理具体文件。" />
+
+                                    <TextBlock Text="默认只显示四个数字。点开才列出具体文件 —— 这里不处理具体文件。"
+                                               Style="{StaticResource AudioToolMutedText}"
+                                               VerticalAlignment="Center"
+                                               Margin="10,0,0,0"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <!--
+                                    ⚠️ 可见性绑在【每一个元素自己】身上，而不是绑在外层
+                                    StackPanel 上。WPF 的 Visibility 不继承：外层收起了，
+                                    里层的 Visibility 依然是 Visible —— 测试就没法
+                                    用「这个清单自己的 Visibility」证明它默认不出现。
+                                -->
+                                <StackPanel>
+                                    <TextBlock x:Name="SummaryLineText"
+                                               Text="{Binding Packages.SummaryLineText}"
+                                               Style="{StaticResource AudioToolMutedText}"
+                                               Margin="0,12,0,0"
+                                               Visibility="{Binding Packages.ShowDetails, Converter={StaticResource BoolToVis}}" />
+
+                                    <ItemsControl x:Name="CategoryList"
+                                                  Margin="0,6,0,0"
+                                                  ItemsSource="{Binding Packages.Categories}"
+                                                  Visibility="{Binding Packages.ShowDetails, Converter={StaticResource BoolToVis}}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Expander Style="{StaticResource AudioToolExpander}"
+                                                          HorizontalContentAlignment="Stretch"
+                                                          Margin="0,0,0,5"
+                                                          IsExpanded="{Binding IsExpanded, Mode=TwoWay}">
+                                                    <Expander.Header>
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+
+                                                            <TextBlock Grid.Column="0"
+                                                                       Text="{Binding HeaderText}"
+                                                                       Style="{StaticResource AudioToolBodyText}"
+                                                                       FontWeight="SemiBold"
+                                                                       TextWrapping="NoWrap"
+                                                                       Width="106" />
+
+                                                            <TextBlock Grid.Column="1"
+                                                                       Text="{Binding CountText}"
+                                                                       Style="{StaticResource AudioToolBodyText}"
+                                                                       Margin="8,0,0,0"
+                                                                       VerticalAlignment="Center"
+                                                                       TextWrapping="NoWrap" />
+
+                                                            <TextBlock Grid.Column="2"
+                                                                       Text="{Binding HintText}"
+                                                                       Style="{StaticResource AudioToolMutedText}"
+                                                                       Margin="12,0,0,0"
+                                                                       VerticalAlignment="Center"
+                                                                       TextTrimming="CharacterEllipsis"
+                                                                       TextWrapping="NoWrap" />
+
+                                                            <Button Grid.Column="3"
+                                                                    Content="{Binding OpenFolderText}"
+                                                                    Style="{StaticResource AudioToolSubtleButton}"
+                                                                    Margin="8,0,0,0"
+                                                                    VerticalAlignment="Center"
+                                                                    Visibility="{Binding CanOpenFolder, Converter={StaticResource BoolToVis}}"
+                                                                    Tag="{Binding OpenFolderPath}"
+                                                                    Click="OpenFolderButton_Click" />
+                                                        </Grid>
+                                                    </Expander.Header>
+
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding TruncationNote}"
+                                                                   Style="{StaticResource AudioToolMutedText}"
+                                                                   Foreground="{StaticResource AudioToolWarnBrush}" />
+
+                                                        <DataGrid MaxHeight="300"
+                                                                  Margin="0,6,0,0"
+                                                                  Style="{StaticResource AudioToolDataGrid}"
+                                                                  ItemsSource="{Binding Files}"
+                                                                  AutoGenerateColumns="False"
+                                                                  IsReadOnly="True"
+                                                                  CanUserAddRows="False"
+                                                                  EnableRowVirtualization="True"
+                                                                  EnableColumnVirtualization="True"
+                                                                  VirtualizingPanel.IsVirtualizing="True"
+                                                                  VirtualizingPanel.VirtualizationMode="Recycling"
+                                                                  HorizontalScrollBarVisibility="Auto">
+                                                            <DataGrid.Columns>
+                                                                <DataGridTextColumn Header="文件名" Binding="{Binding Filename}" Width="2*" />
+                                                                <DataGridTextColumn Header="文件大小" Binding="{Binding SizeText}" Width="90" />
+                                                                <DataGridTextColumn Header="所在相对路径" Binding="{Binding RelativePathText}" Width="3*" />
+                                                                <DataGridTextColumn Header="格式" Binding="{Binding FormatText}" Width="80" />
+                                                                <DataGridTextColumn Header="时长" Binding="{Binding DurationText}" Width="80" />
+                                                                <DataGridTextColumn Header="SHA-256" Binding="{Binding HashText}" Width="150" />
+                                                                <DataGridTextColumn Header="备注" Binding="{Binding NoteText}" Width="2*" />
+                                                            </DataGrid.Columns>
+                                                        </DataGrid>
+                                                    </StackPanel>
+                                                </Expander>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- ============================================================
+                             ④ 最终行动区
+                             ============================================================ -->
+                        <TextBlock Text="④ 整理方式"
+                                   Style="{StaticResource AudioToolSectionLabelText}"
+                                   Margin="2,14,0,0" />
+
+                        <Border Style="{StaticResource AudioToolCard}" Padding="16,14" Margin="0,6,0,0">
+                            <StackPanel>
+                                <TextBlock Text="把哪一个音效库作为最终音效库？"
+                                           Style="{StaticResource AudioToolCardTitleText}"
+                                           TextWrapping="Wrap" />
+
+                                <TextBlock x:Name="DirectionSummaryText"
+                                           Text="{Binding Packages.DirectionSummaryText}"
+                                           Style="{StaticResource AudioToolSecondaryText}"
+                                           Margin="0,6,0,0" />
+
+                                <!--
+                                    ⚠️ 这里问的是「最终以哪个音效库为准」，不是「保留哪一个文件」。
+                                    所以两张卡片说的是「把对方没有的内容并过来」，
+                                    而不是「保留 A / 保留 B」。
+                                -->
+                                <Grid Margin="0,12,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="10" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <RadioButton x:Name="MergeAtoBRadio"
+                                                 Grid.Column="0"
+                                                 GroupName="PackageMergeDirection"
+                                                 Style="{StaticResource AudioToolOptionRadio}"
+                                                 IsChecked="{Binding Packages.IsMergeAtoB, Mode=TwoWay}"
+                                                 IsEnabled="{Binding Packages.CanMerge}">
+                                        <StackPanel>
+                                            <TextBlock Text="A → B"
+                                                       Style="{StaticResource AudioToolCardTitleText}"
+                                                       FontSize="15"
+                                                       TextWrapping="NoWrap" />
+                                            <TextBlock Text="将 A 中 B 没有的内容合并到 B"
+                                                       Style="{StaticResource AudioToolSecondaryText}"
+                                                       Margin="0,5,0,0" />
+                                            <TextBlock Text="B 将作为最终音效库"
+                                                       Style="{StaticResource AudioToolMutedText}"
+                                                       Margin="0,3,0,0" />
+                                        </StackPanel>
+                                    </RadioButton>
+
+                                    <RadioButton x:Name="MergeBtoARadio"
+                                                 Grid.Column="2"
+                                                 GroupName="PackageMergeDirection"
+                                                 Style="{StaticResource AudioToolOptionRadio}"
+                                                 IsChecked="{Binding Packages.IsMergeBtoA, Mode=TwoWay}"
+                                                 IsEnabled="{Binding Packages.CanMerge}">
+                                        <StackPanel>
+                                            <TextBlock Text="B → A"
+                                                       Style="{StaticResource AudioToolCardTitleText}"
+                                                       FontSize="15"
+                                                       TextWrapping="NoWrap" />
+                                            <TextBlock Text="将 B 中 A 没有的内容合并到 A"
+                                                       Style="{StaticResource AudioToolSecondaryText}"
+                                                       Margin="0,5,0,0" />
+                                            <TextBlock Text="A 将作为最终音效库"
+                                                       Style="{StaticResource AudioToolMutedText}"
+                                                       Margin="0,3,0,0" />
+                                        </StackPanel>
+                                    </RadioButton>
+                                </Grid>
+
+                                <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                                    <Button x:Name="MergePackagesButton"
+                                            Content="开始整理（合并音效包）…"
+                                            Style="{StaticResource AudioToolAccentButton}"
+                                            IsEnabled="{Binding Packages.CanMerge}"
+                                            Click="MergePackagesButton_Click"
+                                            ToolTip="把一侧独有的文件复制到另一侧。按下去会先打开预览，确认之后才会真的动文件。" />
+
+                                    <TextBlock x:Name="MergeStatusText"
+                                               Text="{Binding Packages.MergeStatusText}"
+                                               Style="{StaticResource AudioToolMutedText}"
+                                               Foreground="{StaticResource AudioToolOkBrush}"
+                                               VerticalAlignment="Center"
+                                               Margin="12,0,0,0"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <!--
+                                    有内容冲突时，把「合并之后为什么不能删源音效包」提前说清楚。
+                                    ⚠️ 不说的话，用户会在合并预览窗口里遇到一个灰掉的复选框，
+                                    却看不到任何原因 —— 那句解释必须在【按下按钮之前】就看到。
+                                -->
+                                <TextBlock x:Name="ConflictBlockNoteText"
+                                           Text="{Binding Packages.ConflictBlockNoteText}"
+                                           Style="{StaticResource AudioToolBodyText}"
+                                           FontSize="11"
+                                           Foreground="{StaticResource AudioToolDangerBrush}"
+                                           Margin="0,10,0,0"
+                                           TextWrapping="Wrap"
+                                           Visibility="{Binding Packages.HasConflictBlockNote, Converter={StaticResource BoolToVis}}" />
+
+                                <!-- ============================================================
+                                     危险操作：刻意和上面那些「看一眼 / 改方向」分开
+                                     ============================================================ -->
+                                <Border Background="{StaticResource AudioToolDangerSoftBrush}"
+                                        BorderBrush="{StaticResource AudioToolDangerBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        Padding="14,12"
+                                        Margin="0,16,0,0"
+                                        SnapsToDevicePixels="True">
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="⚠"
+                                                       Style="{StaticResource AudioToolBodyText}"
+                                                       Foreground="{StaticResource AudioToolDangerBrush}"
+                                                       FontWeight="SemiBold"
+                                                       TextWrapping="NoWrap"
+                                                       VerticalAlignment="Center" />
+                                            <TextBlock Text="危险操作 · 删除整个音效包"
+                                                       Style="{StaticResource AudioToolSectionLabelText}"
+                                                       Foreground="{StaticResource AudioToolDangerBrush}"
+                                                       Margin="6,0,0,0"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+
+                                        <TextBlock Text="删除的对象是【整个音效包文件夹】，不是其中重复的那几个文件。删掉之后整个文件夹进回收站，可以从「撤销」里拿回来。"
+                                                   Style="{StaticResource AudioToolSecondaryText}"
+                                                   FontSize="11"
+                                                   Margin="0,7,0,0" />
+
+                                        <!-- 部分重叠的提醒：不重复的那些文件也会一起走 -->
+                                        <TextBlock Text="{Binding Packages.OverlapWarningText}"
+                                                   Style="{StaticResource AudioToolBodyText}"
+                                                   FontSize="11"
+                                                   Foreground="{StaticResource AudioToolWarnBrush}"
+                                                   Margin="0,7,0,0"
+                                                   Visibility="{Binding Packages.HasOverlapWarning, Converter={StaticResource BoolToVis}}" />
+
+                                        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                            <Button x:Name="DeleteSideAButton"
+                                                    Content="删除整个音效包 A"
+                                                    Style="{StaticResource AudioToolDangerButton}"
+                                                    IsEnabled="{Binding Packages.CanStartDelete}"
+                                                    Tag="{Binding Packages.SideA}"
+                                                    Click="DeleteSideButton_Click" />
+
+                                            <Button x:Name="DeleteSideBButton"
+                                                    Content="删除整个音效包 B"
+                                                    Style="{StaticResource AudioToolDangerButton}"
+                                                    Margin="8,0,0,0"
+                                                    IsEnabled="{Binding Packages.CanStartDelete}"
+                                                    Tag="{Binding Packages.SideB}"
+                                                    Click="DeleteSideButton_Click" />
+                                        </StackPanel>
+
+                                        <TextBlock x:Name="DeleteStatusText"
+                                                   Text="{Binding Packages.DeleteStatusText}"
+                                                   Style="{StaticResource AudioToolMutedText}"
+                                                   Foreground="{StaticResource AudioToolOkBrush}"
+                                                   Margin="0,8,0,0" />
+                                    </StackPanel>
+                                </Border>
+
+                                <TextBlock x:Name="ComparisonNoteText"
+                                           Text="{Binding Packages.ComparisonNoteText}"
+                                           Style="{StaticResource AudioToolMutedText}"
+                                           Margin="0,12,0,0" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+
+        <!--
+            ⚠️ 这里原本是「🗂 空文件夹清理」那一栏（330px，常驻）。
+
+            它已经搬到 App/EmptyFolderView.xaml，入口在顶栏的
+            「⋯ 更多 → 工具 → 空文件夹」。
+
+            搬走的理由：它和本页的「音效包重复清理」毫无关系
+            （一个看数据库里算好的包对，一个看磁盘上目录空不空），
+            并排放着会让人以为它是音效包清理的一个步骤；
+            而且它是低频工具，不该每天占着主工作区四分之一。
+        -->
+    </Grid>
+</UserControl>

@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    界面（WPF）测试单独成一个项目，而不是塞进 WENSoundCleaner.Tests。
+    原因：
+      1. 打开 UseWPF 会改变项目的隐式 using 集合（System.IO 消失、
+         System.Windows.* 被注入），会把已经验证过的 193 个 Core 测试的
+         编译环境搅乱，还可能引入命名冲突；
+      2. Core 测试是纯 net10.0 的，不该为了界面测试被迫升级目标框架。
+    所以：Core 测试留在 net10.0，界面测试放这里（net10.0-windows + UseWPF）。
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" Version="6.0.4" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\WENSoundCleaner.Core\WENSoundCleaner.Core.csproj" />
+    <ProjectReference Include="..\..\src\WENSoundCleaner.App\WENSoundCleaner.App.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      真实回收站运行测试要用 TempDirectory 建临时目录。
+
+      这里只是把这【几个文件】链接进来编译，不是引用整个 Core 测试项目 ——
+      引用项目会把那 368 个 Core 测试连同它们的依赖一起拖进来。
+
+      链接的这几个文件都没有任何「测试专属」的依赖，只用到 System.IO 和 Core：
+        TempDirectory    → 建临时目录
+        TempDatabase     → 建临时数据库（内含「不许指向真实库」的安全网）
+        ScanFixture      → 把「临时库 + 临时目录 + 一个音频库」组装起来
+        RecycleBinFixture → 生成和真实 Windows 一模一样的 $I 字节
+
+      这样也不用在界面测试项目里再抄一份实现 ——
+      两份实现早晚会走样，而临时目录 / 临时库 / $I 字节布局写错，
+      后果分别是误删东西、误写真数据、以及「测的是自己编的格式」。
+    -->
+    <Compile Include="..\WENSoundCleaner.Tests\TempDirectory.cs" Link="TempDirectory.cs" />
+    <Compile Include="..\WENSoundCleaner.Tests\TempDatabase.cs" Link="TempDatabase.cs" />
+    <Compile Include="..\WENSoundCleaner.Tests\RealDelete.cs" Link="RealDelete.cs" />
+    <Compile Include="..\WENSoundCleaner.Tests\ScanFixture.cs" Link="ScanFixture.cs" />
+    <Compile Include="..\WENSoundCleaner.Tests\RecycleBinFixture.cs" Link="RecycleBinFixture.cs" />
+  </ItemGroup>
+
+</Project>

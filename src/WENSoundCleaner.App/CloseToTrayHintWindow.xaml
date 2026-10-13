@@ -1,0 +1,71 @@
+<Window x:Class="WENSoundCleaner.App.CloseToTrayHintWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d"
+        Title="关闭窗口不会退出软件"
+        Width="540"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False">
+
+    <!--
+        ============================================================
+        首次点 × 时的一次性提示
+        ============================================================
+        这个提示存在的唯一理由：让用户【提前】知道 × 不等于退出。
+
+        如果不说，用户点完 × 发现程序还在托盘里跑，第一反应是
+        「这软件怎么关不掉」甚至「是不是中招了」。
+        提前说清楚，同一件事就变成了「它就是这么设计的」。
+
+        文案里刻意给出了【出路】（右键托盘图标 → 退出软件）——
+        只说「不会退出」而不告诉用户怎么退出，等于把人困住。
+
+        勾了「不再提示」之后写进 ui-settings.json，以后不再弹。
+        这是【界面偏好】，不进数据库（见 UiSettings 的注释）。
+    -->
+
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0"
+                   Text="软件将最小化到系统托盘并继续运行。"
+                   FontSize="14"
+                   TextWrapping="Wrap" />
+
+        <TextBlock Grid.Row="1"
+                   Text="正在进行的扫描、Hash 计算等任务不会中断，进度也不会丢失。"
+                   Margin="0,8,0,0"
+                   Foreground="Gray"
+                   TextWrapping="Wrap" />
+
+        <TextBlock Grid.Row="2"
+                   Text="如需完全退出，请右键托盘图标 → 退出软件。"
+                   Margin="0,8,0,0"
+                   Foreground="#A05000"
+                   TextWrapping="Wrap" />
+
+        <Grid Grid.Row="3" Margin="0,16,0,0">
+            <CheckBox x:Name="DoNotShowAgainCheckBox"
+                      Content="不再提示"
+                      VerticalAlignment="Center"
+                      HorizontalAlignment="Left" />
+
+            <Button x:Name="CloseHintOkButton"
+                    Content="知道了"
+                    Padding="20,6"
+                    MinWidth="90"
+                    HorizontalAlignment="Right"
+                    IsDefault="True"
+                    Click="OkButton_Click" />
+        </Grid>
+    </Grid>
+</Window>
