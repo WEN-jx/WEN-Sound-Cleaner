@@ -210,6 +210,14 @@ public sealed class AudioHashService : IHashService
                         var hash = FileHasher.ComputeSha256(file.FullPath, session.CancellationToken);
                         _database.SetFileHash(file.Id, hash);
 
+                        // 内容身份回填到身份映射表（实例身份 asset_id 一个字节都不动）。
+                        // ⚠️ 这两列说的是两件事：Files.FileHash 是「这份内容是什么」，
+                        //    FileAssetMap.asset_id 是「它是谁」。同一条记录换了内容，
+                        //    AssetId 不变（Platform 用 AssetVersion 表达），ContentId 才变。
+                        //    没有这一行，content_id 会永远是 NULL —— 「内容身份」这条
+                        //    能力就此变成了一句注释。
+                        _database.SetAssetContentId(file.Id, AssetIdentity.ToContentId(hash));
+
                         // Platform 事件：内容指纹算完了。
                         // ⚠️ 这是【尽力而为】的对外通告，不是数据库事务的一部分：
                         //    PlatformEventSink 约定「不阻塞、不抛」，发布失败绝不能让哈希失败。

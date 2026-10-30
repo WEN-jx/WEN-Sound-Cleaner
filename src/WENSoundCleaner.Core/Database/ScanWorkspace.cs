@@ -53,6 +53,8 @@ public sealed class ScanWorkspace : IDisposable
     private SqliteCommand _updateCommand;
     private SqliteCommand _restoreCommand;
     private SqliteCommand _markSeenCommand;
+    private SqliteCommand _assetIdentityCommand;
+    private SqliteCommand _clearContentIdCommand;
 
     private int _pendingWrites;
     private bool _disposed;
@@ -152,6 +154,39 @@ public sealed class ScanWorkspace : IDisposable
 
         _markSeenCommand = Prepare($"INSERT OR IGNORE INTO {SeenTable} (Path) VALUES ($path);",
             ("$path", SqliteType.Text));
+
+        // 新文件登记之后立刻给它一个稳定身份。
+        //
+        // ⚠️ 为什么这条语句必须住在【扫描工作区的这个连接和事务】里，而不是
+        //    由接入层另开一个连接去写：
+        //    扫描期间本工作区一直握着一个写事务，第二个连接来写会直接撞上
+        //    「database is locked」；更糟的是那个异常会被当成「扫描出错」，
+        //    悄悄把一次正常的扫描变成一次失败的扫描。
+        //    放在这里还有一个更重要的好处 —— 文件记录和它的身份在【同一个事务】里，
+        //    要么一起落库、要么一起回滚，不会出现「有文件没身份」的半完成状态。
+        //
+        // ⚠️ INSERT OR IGNORE：同一个文件理论上不会被插两次，但真撞上了也
+        //    绝不能改掉一个已经存在的身份（身份一次生成、永不改写）。
+        _assetIdentityCommand = Prepare("""
+            INSERT OR IGNORE INTO FileAssetMap (file_id, asset_id, content_id, mapped_at)
+            VALUES ($fileId, $assetId, NULL, $now);
+            """,
+            ("$fileId", SqliteType.Integer),
+            ("$assetId", SqliteType.Text),
+            ("$now", SqliteType.Text));
+
+        // 文件内容变了（大小 / 修改时间都变了）⇒ 旧的内容身份立刻作废。
+        //
+        // ⚠️ 必须和上面 _updateCommand 里那句「FileHash = NULL」成对出现：
+        //    两处说的都是同一件事「这份内容的指纹已经不可信了」。
+        //    只清 Files.FileHash 而留着 FileAssetMap.content_id，就会出现
+        //    「文件记录说没算过哈希，映射表却指着一个旧的 sha256」——
+        //    对账时这两张表会互相打脸，而且没有任何报错。
+        //
+        // ⚠️ 只动 content_id：asset_id 是实例身份，文件内容换了他还是他。
+        _clearContentIdCommand = Prepare(
+            "UPDATE FileAssetMap SET content_id = NULL WHERE file_id = $fileId;",
+            ("$fileId", SqliteType.Integer));
     }
 
     /// <summary>本次扫描针对的音频库 Id。</summary>
@@ -222,6 +257,41 @@ public sealed class ScanWorkspace : IDisposable
         return id;
     }
 
+    /// <summary>
+    /// 给刚刚登记的文件记录建立稳定身份（写一行 <c>FileAssetMap</c>）。
+    ///
+    /// ============================================================
+    /// 【为什么「扫描」是这个身份的出生地】
+    /// ============================================================
+    /// 扫描是 Cleaner 里【唯一】会把「磁盘上有一个新文件」变成「数据库里有一条记录」
+    /// 的入口。身份如果不在这一刻生成，就只能靠事后补：
+    ///   · 补的时候文件可能已经被移动过 → 补出来的身份对应哪个位置说不清；
+    ///   · 补的动作如果没有人来触发（这正是上一版的真实状况），身份就永远不存在。
+    ///
+    /// 所以「插记录」和「发身份」被绑成一步，而且和文件记录在同一个事务里。
+    ///
+    /// ⚠️ <paramref name="assetId"/> 由调用方生成：这里刻意不去依赖
+    ///    <c>WENSoundCleaner.Core.Platform.AssetIdentity</c> —— 数据库层不认识
+    ///    「平台身份」这个概念，它只负责把别人算好的字符串写进去。
+    ///    ID 的格式与生成规则只有一处（AssetIdentity），换个地方再写一遍就是隐患。
+    /// </summary>
+    /// <param name="fileId">刚插入的 Files.Id。</param>
+    /// <param name="assetId">本地稳定资产身份（UUIDv7 的 canonical 字符串）。</param>
+    /// <returns>true = 本次写入了一行；false = 该记录已经有身份（或撞唯一约束）。</returns>
+    public bool InsertAssetIdentity(long fileId, string assetId)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(fileId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(assetId);
+
+        _assetIdentityCommand.Parameters["$fileId"].Value = fileId;
+        _assetIdentityCommand.Parameters["$assetId"].Value = assetId;
+        _assetIdentityCommand.Parameters["$now"].Value = SqliteTime.ToDb(DateTime.Now);
+
+        var inserted = _assetIdentityCommand.ExecuteNonQuery() > 0;
+        CountWrite();
+        return inserted;
+    }
+
     /// <summary>文件大小或修改时间变了：更新记录，并清空旧的 FileHash。</summary>
     public void UpdateChanged(long id, string filename, string extension, long fileSize, DateTime modifiedTime)
     {
@@ -234,6 +304,11 @@ public sealed class ScanWorkspace : IDisposable
         _updateCommand.Parameters["$id"].Value = id;
 
         _updateCommand.ExecuteNonQuery();
+        CountWrite();
+
+        // 内容变了 ⇒ 内容身份作废（见构造里 _clearContentIdCommand 的说明）。
+        _clearContentIdCommand.Parameters["$fileId"].Value = id;
+        _clearContentIdCommand.ExecuteNonQuery();
         CountWrite();
     }
 
@@ -267,6 +342,8 @@ public sealed class ScanWorkspace : IDisposable
         _updateCommand.Transaction = _transaction;
         _restoreCommand.Transaction = _transaction;
         _markSeenCommand.Transaction = _transaction;
+        _assetIdentityCommand.Transaction = _transaction;
+        _clearContentIdCommand.Transaction = _transaction;
 
         _pendingWrites = 0;
     }
@@ -412,6 +489,8 @@ public sealed class ScanWorkspace : IDisposable
         _updateCommand.Dispose();
         _restoreCommand.Dispose();
         _markSeenCommand.Dispose();
+        _assetIdentityCommand.Dispose();
+        _clearContentIdCommand.Dispose();
 
         _transaction.Dispose();
 

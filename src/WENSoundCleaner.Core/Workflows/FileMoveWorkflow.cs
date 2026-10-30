@@ -78,13 +78,15 @@ public sealed class FileMoveWorkflow
     /// 行为与 V1.0.0 完全一致。
     /// </param>
     /// <param name="assetMap">
-    /// 身份映射存储（可选）。传了它才会做「搬家后继承 Asset ID」这一步；
-    /// 不传（例如单机运行、没接入 Platform）时这一步整个不存在。
+    /// 身份映射存储（可选）。传了它才会做「搬家后继承 Asset ID」这一步。
     ///
-    /// ⚠️ 两个都是【可选】的，但语义不同：
+    /// ⚠️ 两个可选参数语义不同：
     ///    events 决定「要不要对外说」；
     ///    assetMap 决定「要不要保住身份」。
-    ///    只有真的接入 Platform 时才需要后者 —— 身份继承本身是 Platform 概念。
+    ///
+    /// ⚠️ 生产环境【永远】传它（见 AppServices），与是否接入 Platform 无关 ——
+    ///    「同一个文件搬了家还是同一个资产」是 Cleaner 自己的数据要求，
+    ///    不是 Platform 的附属概念。不传的只有那些根本不关心身份的单元测试。
     /// </param>
     public FileMoveWorkflow(
         IFileMoveService move,
@@ -216,7 +218,22 @@ public sealed class FileMoveWorkflow
             && move.SourceFileId is { } sourceFileId
             && move.TargetFileId is { } targetFileId)
         {
-            _assetMap?.ReassignMapping(sourceFileId, targetFileId);
+            if (_assetMap is not null)
+            {
+                // ① 身份继承：把源记录的身份搬到目标记录上。
+                var inherited = _assetMap.ReassignMapping(sourceFileId, targetFileId);
+
+                // ② 兜底：源记录本来就没有身份（例如它是升级前就存在的历史记录），
+                //    或者目标位置【本来就】有一条别的记录带着身份（拒绝覆盖，见
+                //    ReassignAssetMapping 的说明）。这两种情况下目标位置都可能没有身份，
+                //    而「搬完之后这个文件没有身份」是不能接受的 —— 下一次上报就会被
+                //    当成一个全新的资产。
+                //    EnsureMapping 只在确实没有身份时才写，不会覆盖任何东西。
+                if (!inherited)
+                {
+                    _assetMap.EnsureMapping(targetFileId);
+                }
+            }
 
             if (IsRename(move.SourcePath, move.TargetPath))
             {

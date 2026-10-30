@@ -116,6 +116,15 @@ public sealed class OperationGate
     /// <summary>空文件夹清理的闸门名（R1）。</summary>
     public const string ScopeEmptyFolderCleanup = "清理空文件夹";
 
+    /// <summary>
+    /// 补齐文件身份映射的闸门名。
+    ///
+    /// 它是一次【写库】维护动作（给还没有身份的记录补建映射行），
+    /// 和扫描一样会大范围碰 Files / FileAssetMap 两张表，所以必须排在闸门里 ——
+    /// 否则它可能正好在扫描提交中途插进去，让两边都撞上「database is locked」。
+    /// </summary>
+    public const string ScopeAssetIdentity = "补齐文件身份";
+
     private readonly SemaphoreSlim _semaphore = new(1, 1);
 
     /// <summary>

@@ -71,7 +71,7 @@ public sealed class FileAssetMapStore
     }
 
     /// <summary>
-    /// 为所有还没有映射的 Files 记录建立映射。
+    /// 给所有还没有映射的 Files 记录建立映射。
     ///
     /// ⚠️ 用 <see cref="DatabaseService.BeginBatch"/> 每批一个事务：
     ///    5000 行一个事务 vs 5000 个事务，在 SQLite 上差几十倍。
@@ -139,6 +139,110 @@ public sealed class FileAssetMapStore
     }
 
     /// <summary>
+    /// 补齐映射：只处理【还没有身份】的记录。
+    ///
+    /// ============================================================
+    /// 【它和 BackfillMappings 是两件事，不能互相替代】
+    /// ============================================================
+    /// <see cref="BackfillMappings"/> 是「一次性迁移」：它把每一行都读一遍，
+    /// 靠 INSERT OR IGNORE 丢掉已有的。第一次全量建立时这样最省事。
+    ///
+    /// 本方法是「日常补齐」：扫描结束、启动维护都会调用它，所以它【必须便宜】——
+    /// 只读确实没有身份的那些行（判据走 FileAssetMap 主键，不重算全表连接）。
+    /// 库里的身份已经全量覆盖时，它的代价是「按主键顺序扫一遍 Files + 每行一次索引探测」，
+    /// 在 53.7 万行上约零点几秒，且不写任何一行。
+    ///
+    /// ⚠️ 幂等：重跑任意多次，结果完全相同。身份一个都不会被改写。
+    /// </summary>
+    /// <param name="libraryId">只补这个库；null = 全部库。</param>
+    /// <param name="batchSize">每批多少行（一个事务）。</param>
+    /// <param name="progress">进度回调（累计处理行数）。</param>
+    public AssetMapBackfillResult EnsureMappings(
+        long? libraryId = null,
+        int batchSize = DefaultBatchSize,
+        IProgress<int>? progress = null,
+        CancellationToken ct = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(batchSize);
+
+        var stopwatch = Stopwatch.StartNew();
+        var scanned = 0;
+        var newlyMapped = 0;
+        var cursor = 0L;
+
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            var rows = _database.GetFilesMissingAssetMapping(libraryId, cursor, batchSize);
+            if (rows.Count == 0)
+            {
+                break;
+            }
+
+            using (_database.BeginBatch())
+            {
+                foreach (var (fileId, fileHash) in rows)
+                {
+                    if (_database.InsertAssetMapping(
+                            fileId,
+                            AssetIdentity.NewAssetId(),
+                            AssetIdentity.ToContentId(fileHash)))
+                    {
+                        newlyMapped++;
+                    }
+                }
+            }
+
+            cursor = rows[^1].FileId;
+            scanned += rows.Count;
+            progress?.Report(scanned);
+        }
+
+        stopwatch.Stop();
+
+        return new AssetMapBackfillResult(
+            ScannedFiles: scanned,
+            NewlyMapped: newlyMapped,
+            AlreadyMapped: scanned - newlyMapped,
+            Elapsed: stopwatch.Elapsed);
+    }
+
+    /// <summary>
+    /// 保证某条文件记录有身份，返回它。已经有映射时【原样返回】，一个字段都不改。
+    ///
+    /// 返回 null 只有一种情况：这条 Files 记录不存在。
+    ///
+    /// ⚠️ 它刻意【不】使用调用方给的哈希（那需要多一个参数，而多数调用点手上
+    ///    也没有），而是从 Files 表里读当前的 FileHash —— 内容的真相只有一份。
+    /// </summary>
+    public string? EnsureMapping(long fileId)
+    {
+        if (fileId <= 0)
+        {
+            return null;
+        }
+
+        var existing = _database.TryGetAssetId(fileId);
+        if (existing is not null)
+        {
+            return existing;
+        }
+
+        var file = _database.GetFileById(fileId);
+        if (file is null)
+        {
+            return null;
+        }
+
+        var candidate = AssetIdentity.NewAssetId();
+        _database.InsertAssetMapping(fileId, candidate, AssetIdentity.ToContentId(file.FileHash));
+
+        // 并发下另一个线程可能先写进去了 —— 以库里那个为准（同 GetOrCreateAssetId）。
+        return _database.TryGetAssetId(fileId) ?? candidate;
+    }
+
+    /// <summary>
     /// 哈希算完之后回填内容身份。
     ///
     /// ⚠️ 只更新 content_id，**不碰 asset_id** —— 内容身份变了（比如文件被替换成
@@ -172,9 +276,59 @@ public sealed class FileAssetMapStore
     /// <summary>已经在 Platform 上创建过资产的文件记录数。</summary>
     public long CountPlatformAssetMappings() => _database.CountPlatformAssetMappings();
 
-    /// <summary>回填 Platform 资产 ID（CreateAsset 成功后调用）。</summary>
+    /// <summary>
+    /// 回填 Platform 资产 ID（CreateAsset 成功后调用）。
+    ///
+    /// ============================================================
+    /// 【它必须能「无中生有」】
+    /// ============================================================
+    /// 上一版这里直接调 <c>DatabaseService</c> 的一条纯 UPDATE，没有映射行时
+    /// 静默地更新 0 行 —— 而调用方（<c>PlatformGateway.EnsurePlatformAssetAsync</c>）
+    /// 又不看返回值。结果是：Platform 上资产真的建出来了，本地一个字节都没记，
+    /// 下一次同一个文件再变一次，又去建一个新资产。身份在两边分裂。
+    ///
+    /// 现在这一层负责两件事：
+    ///   1. 先把本地身份准备好（<see cref="EnsureMapping"/>，没有就建一个）；
+    ///   2. 再写 platform_asset_id（不存在的行由 UPSERT 直接建出来）。
+    ///
+    /// ⚠️ 和 <see cref="EnsureMapping"/> 一样按「先查后写」走：正常路径上
+    ///    只多一次 SELECT，绑定的次数本来就极少（只在文件真的要上报变化时）。
+    /// </summary>
+    /// <returns>
+    /// true = 写完之后库里的 platform_asset_id 就是 <paramref name="platformAssetId"/>；
+    /// false = 该文件记录不存在 / 它已经绑定了【另一个】Platform 资产（拒绝覆盖）/ 写库失败。
+    /// </returns>
     public bool BindPlatformAssetId(long fileId, string platformAssetId) =>
-        _database.SetPlatformAssetId(fileId, platformAssetId);
+        BindPlatformAssetId(fileId, platformAssetId, replaceExisting: false);
+
+    /// <summary>
+    /// 同 <see cref="BindPlatformAssetId(long, string)"/>，但可以选择覆盖已有绑定。
+    ///
+    /// <paramref name="replaceExisting"/> 只给一种场景用：Platform 侧数据库被重建，
+    /// 本地记住的旧 ID 已经彻底失效（那边查无此资产）。这是人工修复动作，
+    /// 正常流程【永远】不要传 true —— 覆盖一个仍然有效的绑定 = 把那个资产变成孤儿。
+    /// </summary>
+    public bool BindPlatformAssetId(long fileId, string platformAssetId, bool replaceExisting)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(platformAssetId);
+
+        var normalized = platformAssetId.Trim();
+
+        // 只接受合法 AssetId。存进去一个畸形字符串，之后所有反查都会静默失配，
+        // 而那是最难查的一类问题 —— 宁可在写入前当场拒绝。
+        if (!AssetIdentity.IsValidAssetId(normalized))
+        {
+            throw new ArgumentException($"不是合法的 AssetId：{platformAssetId}", nameof(platformAssetId));
+        }
+
+        var localAssetId = EnsureMapping(fileId);
+        if (localAssetId is null)
+        {
+            return false;
+        }
+
+        return _database.SetPlatformAssetId(fileId, localAssetId, normalized, replaceExisting);
+    }
 
     /// <summary>
     /// 把身份映射从源记录转移到目标记录（文件移动 / 重命名后调用）。

@@ -3,6 +3,7 @@ using WENSoundCleaner.App.Services;
 using WENSoundCleaner.App.ViewModels;
 using WENSoundCleaner.Core;
 using WENSoundCleaner.Core.Jobs;
+using WENSoundCleaner.Core.Platform;
 using WENSoundCleaner.Core.Snapshot;
 
 namespace WENSoundCleaner.App;
@@ -261,6 +262,58 @@ public partial class App : System.Windows.Application
         // Stage 6-A：用户启用接入时才【尝试连接一次】Platform，且绝不阻塞启动。
         // ⚠️ 放在最后：本地启动的所有事情都已经就绪，接入只是锦上添花。
         StartPlatformConnection();
+
+        // 文件身份补齐：把「升级前就存在、还没有身份」的记录补上映射行。
+        // ⚠️ 和接入无关，所以放在接入之后、而且不依赖它是否启用。
+        StartAssetIdentityEnsure();
+    }
+
+    /// <summary>
+    /// 启动时补齐文件身份映射（后台、非阻塞、失败不影响启动）。
+    ///
+    /// ============================================================
+    /// 【为什么需要它 —— 它补的是哪一批记录】
+    /// ============================================================
+    /// 新文件的身份是扫描时当场建立的（见 <c>ScanWorkspace.InsertAssetIdentity</c>）。
+    /// 但真实库里有一批「在这套身份机制之前就存在」的记录：本机是 537,953 条。
+    /// 它们不会因为「以后再扫描一次」就自动获得身份 —— 扫描遇到已存在的路径会跳过。
+    ///
+    /// 所以必须有人把这一批补上。两条路都会走：
+    ///   · 整库扫描结束时（<c>AudioScanService</c>）—— 用户主动扫的时候顺手补齐；
+    ///   · 程序启动时（就是这里）—— 用户不扫描也能补上。
+    ///
+    /// ============================================================
+    /// 【为什么必须守这些规矩】
+    /// ============================================================
+    ///   · 后台线程：53.7 万行要几秒，放在界面线程上就是「程序启动卡住」；
+    ///   · 抢闸门、拿不到就走：它和扫描一样大范围写库，同时跑会互相撞锁。
+    ///     拿不到说明正好有扫描 / 哈希在跑 —— 扫描结束时会自己补齐，不必在这里等；
+    ///   · 只写 FileAssetMap 一张表：身份补齐【绝不】改动 Files 的任何一行；
+    ///   · 全部吞掉异常：这是维护性工作，失败只意味着「这次没补上」，下次启动再来。
+    /// </summary>
+    private void StartAssetIdentityEnsure()
+    {
+        if (_services is null)
+        {
+            return;
+        }
+
+        var services = _services;
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                // ⚠️ 具体的「抢闸门 → 补齐 → 拿不到就放弃」全部在 Core 里
+                //    （AssetIdentityMaintenance.TryRun），这样那几条性质能在测试里
+                //    用临时库直接断言 —— App 这类是没法在测试里实例化的。
+                AssetIdentityMaintenance.TryRun(services.AssetIdentities, services.Operations);
+            }
+            catch (Exception)
+            {
+                // 维护性工作，任何失败都不该影响程序运行。
+            }
+        });
     }
 
     /// <summary>

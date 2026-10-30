@@ -2904,22 +2904,71 @@ public sealed class DatabaseService
     /// <summary>
     /// 回填 Platform 资产 ID（CreateAsset 成功之后）。
     ///
-    /// ⚠️ 只更新 platform_asset_id，**绝不碰 asset_id** —— 后者是 Cleaner 的
-    ///    本地稳定身份，与 Platform 是否在线无关。
+    /// ============================================================
+    /// 【为什么是 UPSERT，而不是原来那条 UPDATE】
+    /// ============================================================
+    /// 上一版的实现是一条纯 <c>UPDATE</c>，注释写着「只更新 platform_asset_id」。
+    /// 那条语句在「这一行还不存在」的时候更新 0 行、返回 false，
+    /// 而它唯一的调用方忽略了返回值 —— 于是：
+    ///
+    ///   Platform 上资产已经建好了（一个真实的 UUIDv7 已经存在）
+    ///   → 本地一行都没写进去
+    ///   → 下一次上报同一个文件时又查不到绑定 → 又 CreateAsset 一次
+    ///   → **Platform 上同一个文件出现了好几个资产**
+    ///
+    /// 这不是「少了一个字段」，而是身份在两边分裂。所以这里必须是 UPSERT：
+    /// 没有行就【建行】，有行就【只改 platform_asset_id】，绝不碰 asset_id
+    /// （后者是 Cleaner 的本地稳定身份，与 Platform 是否在线无关）。
+    ///
+    /// ============================================================
+    /// 【绝不覆盖一个已经对外公布过的身份】
+    /// ============================================================
+    /// <c>platform_asset_id</c> 一旦写过，就意味着「Platform 那边确实有这么一个资产」。
+    /// 拿另一个 ID 去覆盖它，等于把一个已有资产从本地账本上抹掉 ——
+    /// 那个资产之后再也找不到对应的本地文件，标签 / 收藏 / 版本全部变成孤儿。
+    ///
+    /// 所以 DO UPDATE 带了一个 WHERE：
+    ///   · 原来是 NULL（还没绑定）→ 写入；
+    ///   · 原来就是这个值（重复调用）→ 写同一个值，幂等成功；
+    ///   · 原来是【另一个值】→ 一行都不改，返回 false，由调用方决定怎么办。
+    ///
+    /// <paramref name="replaceExisting"/> 是给「Platform 侧数据库被重建、
+    /// 旧 ID 已经彻底失效」这种人祸准备的手动修复入口，默认关闭。
     /// </summary>
-    /// <returns>true = 确实更新了（存在映射且值有变化）。</returns>
-    public bool SetPlatformAssetId(long fileId, string platformAssetId)
+    /// <param name="fileId">Files.Id。</param>
+    /// <param name="localAssetId">本地稳定身份；仅在需要新建映射行时用到。</param>
+    /// <param name="platformAssetId">Platform 返回的 AssetId。</param>
+    /// <param name="replaceExisting">true = 允许覆盖一个不同的既有绑定（仅限手动修复）。</param>
+    /// <returns>true = 写完之后库里的值就是 <paramref name="platformAssetId"/>。</returns>
+    public bool SetPlatformAssetId(
+        long fileId,
+        string localAssetId,
+        string platformAssetId,
+        bool replaceExisting = false)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(localAssetId);
         ArgumentException.ThrowIfNullOrWhiteSpace(platformAssetId);
+
+        if (fileId <= 0)
+        {
+            return false;
+        }
 
         using var scope = CreateCommand();
         scope.Command.CommandText = """
-            UPDATE FileAssetMap
-            SET platform_asset_id = $platformAssetId
-            WHERE file_id = $fileId AND (platform_asset_id IS NULL OR platform_asset_id <> $platformAssetId);
+            INSERT INTO FileAssetMap (file_id, asset_id, platform_asset_id, content_id, mapped_at)
+            VALUES ($fileId, $localAssetId, $platformAssetId, NULL, $mappedAt)
+            ON CONFLICT (file_id) DO UPDATE SET
+                platform_asset_id = excluded.platform_asset_id
+            WHERE $replaceExisting = 1
+               OR FileAssetMap.platform_asset_id IS NULL
+               OR FileAssetMap.platform_asset_id = excluded.platform_asset_id;
             """;
-        scope.Command.Parameters.AddWithValue("$platformAssetId", platformAssetId.Trim());
         scope.Command.Parameters.AddWithValue("$fileId", fileId);
+        scope.Command.Parameters.AddWithValue("$localAssetId", localAssetId);
+        scope.Command.Parameters.AddWithValue("$platformAssetId", platformAssetId.Trim());
+        scope.Command.Parameters.AddWithValue("$mappedAt", SqliteTime.ToDb(DateTime.Now));
+        scope.Command.Parameters.AddWithValue("$replaceExisting", replaceExisting ? 1 : 0);
 
         return scope.Command.ExecuteNonQuery() > 0;
     }
@@ -2999,6 +3048,79 @@ public sealed class DatabaseService
         command.Parameters.AddWithValue("$fromFileId", fromFileId);
 
         return command.ExecuteNonQuery() > 0;
+    }
+
+    /// <summary>
+    /// 按 Id 顺序读一批【还没有身份映射】的 Files 记录。
+    ///
+    /// ============================================================
+    /// 【它和 GetFilesForAssetMapping 的分工】
+    /// ============================================================
+    /// 后者是「首次全量建立映射」用的：不知道谁有谁没有，于是把每一行都读出来，
+    /// 靠 <c>INSERT OR IGNORE</c> 把已有的丢掉。它在一次性的迁移里很合适
+    /// （顺序扫主键，没有任何随机查找），但【不能每次扫描都跑】——
+    /// 那等于每次都把 53.7 万行重新读一遍再原样丢弃。
+    ///
+    /// 本方法是「补齐」用的：只要还没身份的。判据 <c>NOT EXISTS</c> 走的是
+    /// <c>FileAssetMap</c> 的主键（file_id），每行一次索引探测；
+    /// 而外层仍然是按 Id 顺序推进，没有排序、没有临时表。
+    ///
+    /// ⚠️ 唯一的代价是：当「没身份的记录」很稀疏时，一批要扫过很多有身份的行
+    ///    才能凑够 <paramref name="limit"/> 条。这是可以接受的 ——
+    ///    整轮补齐对 Files 只做一次线性遍历，和「一次全表顺序读」同阶。
+    /// </summary>
+    /// <param name="libraryId">只处理这个库的记录；null = 全部库。</param>
+    /// <param name="afterFileId">只取 Id 大于它的记录（上一批的最大 Id）。</param>
+    /// <param name="limit">本批最多取多少行。</param>
+    public IReadOnlyList<(long FileId, string? FileHash)> GetFilesMissingAssetMapping(
+        long? libraryId,
+        long afterFileId,
+        int limit)
+    {
+        if (limit <= 0)
+        {
+            return [];
+        }
+
+        using var scope = CreateCommand();
+
+        // 两个变体而不是一个 `($libraryId IS NULL OR ...)`：
+        // 后者会让 SQLite 放弃 IX_Files_LibraryId，退化成全表扫。
+        scope.Command.CommandText = libraryId is null
+            ? """
+                SELECT f.Id, f.FileHash
+                FROM Files f
+                WHERE f.Id > $afterId
+                  AND NOT EXISTS (SELECT 1 FROM FileAssetMap m WHERE m.file_id = f.Id)
+                ORDER BY f.Id
+                LIMIT $limit;
+                """
+            : """
+                SELECT f.Id, f.FileHash
+                FROM Files f
+                WHERE f.LibraryId = $libraryId
+                  AND f.Id > $afterId
+                  AND NOT EXISTS (SELECT 1 FROM FileAssetMap m WHERE m.file_id = f.Id)
+                ORDER BY f.Id
+                LIMIT $limit;
+                """;
+
+        if (libraryId is { } id)
+        {
+            scope.Command.Parameters.AddWithValue("$libraryId", id);
+        }
+
+        scope.Command.Parameters.AddWithValue("$afterId", afterFileId);
+        scope.Command.Parameters.AddWithValue("$limit", limit);
+
+        var rows = new List<(long, string?)>();
+        using var reader = scope.Command.ExecuteReader();
+        while (reader.Read())
+        {
+            rows.Add((reader.GetInt64(0), reader.IsDBNull(1) ? null : reader.GetString(1)));
+        }
+
+        return rows;
     }
 
     /// <summary>Files 表当前的最大 Id（迁移循环的终点）。空表返回 0。</summary>

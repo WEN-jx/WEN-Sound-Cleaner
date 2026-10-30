@@ -722,8 +722,27 @@ public sealed class PlatformGateway : IPlatformGateway
 
         var asset = await client.CreateAssetAsync(draft, ct).ConfigureAwait(false);
 
-        _assetMap.BindPlatformAssetId(fileId, asset.AssetId.ToString());
-        _log.Info($"已在 Platform 上创建资产：fileId={fileId} → {asset.AssetId}");
+        // ---------- 把 Platform 发的身份记到本地 ----------
+        // ⚠️ 这一步【必须】成功，否则刚才那次 CreateAsset 就白做了：
+        //    Platform 上多了一个资产，本地却记不住它，下一次同一个文件再变化时
+        //    又会去建一个新资产 —— 一个文件在 Platform 上变成好几个资产，
+        //    用户看到的是「同一段音频出现了很多条」。
+        //
+        //    上一版这里调的是一个纯 UPDATE，没有映射行时静默失败、返回值还被忽略。
+        //    现在 BindPlatformAssetId 会先把本地身份准备好，再写绑定，并且如实返回成败。
+        //    失败只剩两种可能，都值得让用户知道：
+        //      · 这条文件记录已经绑定了【另一个】Platform 资产（拒绝覆盖，见 SetPlatformAssetId）；
+        //      · 数据库写入失败。
+        if (!_assetMap.BindPlatformAssetId(fileId, asset.AssetId.ToString()))
+        {
+            _log.Warn(
+                $"Platform 资产已创建，但本地未能写入绑定：fileId={fileId}，assetId={asset.AssetId}。"
+                + "该文件可能已经绑定了另一个 Platform 资产（本地身份与平台身份不一致，需要人工核对）。");
+        }
+        else
+        {
+            _log.Info($"已在 Platform 上创建资产：fileId={fileId} → {asset.AssetId}");
+        }
 
         return asset.AssetId;
     }

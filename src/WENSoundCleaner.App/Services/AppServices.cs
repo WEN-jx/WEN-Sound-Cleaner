@@ -120,6 +120,16 @@ public sealed class AppServices
         Hasher = new AudioHashService(database, Operations, events);
         Files = new FileQueryService(database);
 
+        // ---------- 文件记录的稳定身份（FileAssetMap） ----------
+        // ⚠️ 它【不是】Platform 接入的附属品，所以【无条件】构造：
+        //    「这条记录是谁」是 Cleaner 自己的数据，与「要不要连 Platform」无关。
+        //    接入只决定「要不要把身份告诉 Platform」，不决定「要不要有身份」。
+        //
+        // ⚠️ 这也修掉了一个真实缺陷：以前只有在 Enabled = true 时才会构造它，
+        //    而即便构造了也没有任何生产代码去建立映射行 ——
+        //    于是 FileAssetMap 在所有机器上都是一张空表。
+        AssetIdentities = new FileAssetMapStore(database);
+
         // 回收站实现是 Windows 专有的，所以留在界面层；
         // Core 只认识 IRecycleBinService / IDirectoryRecycleBinService 这两个接口。
         RecycleBin = recycleBin;
@@ -183,7 +193,7 @@ public sealed class AppServices
             Scanner,
             Operations,
             events,
-            platformOptions is { Enabled: true } ? new FileAssetMapStore(database) : null);
+            AssetIdentities);
 
         // 工作流建好了 —— 现在把占位引用补上，任务处理器随时可以被构造。
         workflowForTasks = Workflow;
@@ -254,6 +264,15 @@ public sealed class AppServices
 
     /// <summary>文件查询服务（分页）。</summary>
     public IFileQueryService Files { get; }
+
+    /// <summary>
+    /// 文件记录的稳定身份（<c>FileAssetMap</c>）：谁是谁，与路径无关。
+    ///
+    /// ⚠️ 它在「未接入 Platform」时同样存在、同样会被写入。
+    ///    身份是 Cleaner 自己的资产记录，不是 Platform 的附属品 ——
+    ///    没有它，一次搬家就会让 Platform 看到一个资产消失、另一个凭空出现。
+    /// </summary>
+    public FileAssetMapStore AssetIdentities { get; }
 
     /// <summary>把文件发送到 Windows 回收站的能力（生产实现）。</summary>
     public IRecycleBinService RecycleBin { get; }

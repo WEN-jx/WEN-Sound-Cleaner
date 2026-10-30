@@ -68,6 +68,15 @@ public sealed class AudioScanService : IScanService
     private readonly OperationGate _gate;
 
     /// <summary>
+    /// 文件记录的稳定身份（<c>FileAssetMap</c>）。
+    ///
+    /// ⚠️ 它【不是】Platform 接入的附属品，而是「这条记录是谁」这件事本身。
+    ///    所以它【永远存在】，与「有没有启用 Platform 接入」无关 ——
+    ///    启用与否只决定「要不要把身份告诉 Platform」，不决定「要不要有身份」。
+    /// </summary>
+    private readonly FileAssetMapStore _assetMap;
+
+    /// <summary>
     /// 生态接入的事件出口。
     ///
     /// ⚠️ 默认是 <see cref="NullPlatformEventSink"/>（什么都不做），
@@ -111,6 +120,7 @@ public sealed class AudioScanService : IScanService
         _checkpointStore = checkpointStore;
         _gate = gate ?? new OperationGate();
         _events = events ?? NullPlatformEventSink.Instance;
+        _assetMap = new FileAssetMapStore(database);
     }
 
     /// <inheritdoc />
@@ -314,6 +324,37 @@ public sealed class AudioScanService : IScanService
                         }
                     }
 
+                    // ---------- 收尾：把这个库里还没有身份的记录补齐 ----------
+                    // 新文件在上面的循环里已经当场拿到了身份；这一步补的是
+                    // 「这个库升级之前就存在、从来没被分配过身份」的历史记录
+                    // （真实库里有 53.7 万条）。
+                    //
+                    // ⚠️ 为什么放在扫描结束时做，而不是程序启动时做：
+                    //    扫描是用户明确要求的、已经在等结果的动作，多花一两秒补齐身份
+                    //    是它本来就要付的代价；而启动时的每一毫秒都直接写在用户脸上。
+                    //    「已有素材再次扫描 → 复用原身份」这条要求，天然就落在这一步上。
+                    //
+                    // ⚠️ 只对【整库扫描】做。局部扫描（移动之后的复核）只碰两个目录，
+                    //    为它跑一遍全库补齐属于 §五.14 禁止的「全表聚合」。
+                    if (isFullLibrary)
+                    {
+                        try
+                        {
+                            var ensured = _assetMap.EnsureMappings(library.Id);
+                            counters.IdentityMappedCount = ensured.NewlyMapped;
+                        }
+                        catch (Exception exception)
+                        {
+                            // 文件记录已经落库了，身份没补上不影响这次扫描的正确性 ——
+                            // 但要如实说出来，并让下一次扫描再试一次。
+                            errors.Add(new JobError
+                            {
+                                Path = library.RootPath,
+                                Message = $"补齐文件身份映射失败：{exception.Message}",
+                            });
+                        }
+                    }
+
                     // 扫描的数据已经全部提交。刷新一次统计信息，让后续的重复检测
                     // 能选对索引（30 万行实测：能让「按 Hash 取一组」从 79 毫秒降到 0.3 毫秒）。
                     // 必须放在 workspace 释放之后 —— 那时写事务才真正结束。
@@ -360,6 +401,7 @@ public sealed class AudioScanService : IScanService
             RestoredCount = counters.RestoredCount,
             SkippedCount = counters.SkippedCount,
             MissingCount = counters.MissingCount,
+            IdentityMappedCount = counters.IdentityMappedCount,
             ErrorCount = errors.Count,
             ErrorsTruncated = errors.IsTruncated,
             Elapsed = DateTime.Now - startedAt,
@@ -657,6 +699,17 @@ public sealed class AudioScanService : IScanService
             var newFileId = workspace.InsertNew(normalizedPath, filename, extension, fileSize, modifiedTime);
             counters.AddedCount++;
 
+            // ---------- 新记录当场拿到稳定身份 ----------
+            // ⚠️ 和上面那条 INSERT 在【同一个事务】里（见 ScanWorkspace.InsertAssetIdentity）。
+            //    这一行是「素材身份」这件事在生产环境里的出生点：
+            //    没有它，FileAssetMap 永远是空表，移动/改名之后的身份继承、
+            //    Platform 资产绑定、任务反查全部无从谈起。
+            //
+            // ⚠️ content_id 这时一定是 NULL：扫描只登记「这里有一个文件」，
+            //    不读内容、不算 Hash。内容身份由算 Hash 之后回填
+            //    （见 AudioHashService 里的 SetAssetContentId）。
+            workspace.InsertAssetIdentity(newFileId, AssetIdentity.NewAssetId());
+
             // 生态接入：把「发现了新文件」告诉 Platform。
             // ⚠️ 这是【非阻塞】的（只往有界队列塞一个对象），
             //    返回 false 只表示没入队（未接入 / 队列满），
@@ -857,5 +910,13 @@ public sealed class AudioScanService : IScanService
         public long SkippedCount { get; set; }
 
         public long MissingCount { get; set; }
+
+        /// <summary>
+        /// 本次收尾时为【已有记录】补建的身份映射数量（新文件不在此列，它们当场就建好了）。
+        ///
+        /// ⚠️ 升级后的第一次整库扫描这里会是一个很大的数（真实库约 53.7 万）；
+        ///    之后每次都会是 0 —— 这个数字因此也是「身份是否已经全量覆盖」的判据。
+        /// </summary>
+        public long IdentityMappedCount { get; set; }
     }
 }
