@@ -120,10 +120,13 @@ internal static class AssetMapMigrationVerification
                 sampleMismatch == 0 ? "全部一致" : $"{sampleMismatch} 条不一致");
 
             // ---------- 5. 建立身份映射 ----------
-            Program.Section("4. 建立 Platform 身份映射");
+            // ⚠️ 走的是【生产路径】EnsureMappings，而不是一次性的 BackfillMappings：
+            //    扫描收尾 / 启动补齐调用的都是前者。如果只在后者上验证通过，
+            //    验的就不是用户机器上真正会跑的那段代码。
+            Program.Section("4. 建立 Platform 身份映射（生产路径 EnsureMappings）");
             var store = new FileAssetMapStore(database);
             var backfillWatch = System.Diagnostics.Stopwatch.StartNew();
-            var result = store.BackfillMappings();
+            var result = store.EnsureMappings();
             backfillWatch.Stop();
 
             Program.Report("扫描行数", $"{result.ScannedFiles:N0}");
@@ -167,10 +170,18 @@ internal static class AssetMapMigrationVerification
                 $"已绑定 {afterBackfill.PlatformBoundCount:N0} 条（期望 0）");
 
             // ---------- 6. 幂等复跑 ----------
-            Program.Section("5. 幂等：再跑一遍迁移");
-            var second = store.BackfillMappings();
-            Check(failures, "复跑新增映射数 = 0", second.NewlyMapped == 0,
-                $"新增 {second.NewlyMapped:N0}，跳过 {second.AlreadyMapped:N0}");
+            // 两条路都要复跑：生产的补齐路径（EnsureMappings）和一次性的迁移路径
+            // （BackfillMappings）。它们都必须「再跑一遍什么都不新增」——
+            // 否则每次启动 / 每次扫描都会给同一批文件重新发身份，身份就不稳定了。
+            Program.Section("5. 幂等：再跑一遍补齐 + 迁移");
+
+            var second = store.EnsureMappings();
+            Check(failures, "复跑补齐新增映射数 = 0", second.NewlyMapped == 0,
+                $"新增 {second.NewlyMapped:N0}，扫描 {second.ScannedFiles:N0}");
+
+            var secondBackfill = store.BackfillMappings();
+            Check(failures, "复跑迁移新增映射数 = 0", secondBackfill.NewlyMapped == 0,
+                $"新增 {secondBackfill.NewlyMapped:N0}，跳过 {secondBackfill.AlreadyMapped:N0}");
 
             Check(failures, "复跑后映射总数不变",
                 ReadState(copyPath).MappingCount == afterBackfill.MappingCount,

@@ -407,9 +407,18 @@ public sealed class ScanCheckpointTests : IDisposable
         Assert.Equal(checkpoint.TaskId, duringResume!.TaskId);
 
         // ⭐ 3. 上一轮【已经提交落盘】的那批文件确实被跳过了 —— 这就是「没有从头再来」
+        //
+        // 阈值为什么是「一批的四分之一」而不是「500 条」：
+        //   工作区的提交判据是【写操作次数】（默认 1000 次一提交），不是文件数。
+        //   而每登记一个新文件会产生 3 次写：记「见过」、插 Files 记录、发稳定身份
+        //   （FileAssetMap）。所以一次提交约覆盖 333 个文件。
+        //   这里取 250，是「至少有一整批提交真的落了盘」的下界，
+        //   不随将来写操作条数的微调而随机失败，同时依然能抓住
+        //   「取消时什么都没提交 / 续跑从头再来」这两种真正的错误。
         Assert.True(
-            resumed.SkippedCount >= 400,
-            $"上一轮至少提交了约 500 条记录，续跑时应该把它们跳过；实际只跳过了 {resumed.SkippedCount} 个。");
+            resumed.SkippedCount >= ScanWorkspace.DefaultCommitBatchSize / 4,
+            $"上一轮至少提交了一整批记录（约 {ScanWorkspace.DefaultCommitBatchSize / 3} 条），"
+            + $"续跑时应该把它们跳过；实际只跳过了 {resumed.SkippedCount} 个。");
 
         // ⭐ 4. 更要紧的：每个路径最终只有一条记录 —— 既没有重复插入，也没有丢
         Assert.Equal((long)fileCount, CountRecords(library.Id));
