@@ -109,6 +109,11 @@ d. 本机覆盖文件：复制 platform-dependency.local.props.example 为
 > 单机功能与 V1.0.0 完全一致。
 > 详细调查与方案见 `.workbuddy-ai/platform-integration/stage6-e-cross-repo-dependency.md`。
 
+> **关于身份映射**：`FileAssetMap`（「这个文件是谁」，与路径无关）**不依赖**是否接入
+> Platform —— 扫描发现新文件时当场建立，程序启动时在后台补齐历史记录
+> （只写这一张表，绝不动 `Files`）。改名 / 移动之后身份不变，详见
+> `docs/已知问题与限制.md` 第七节。
+
 ### 构建命令
 
 ```bash
