@@ -15,7 +15,7 @@ public static class AppInfo
     ///    改版本号时必须一起改，否则状态栏显示 1.0.0、文件属性里却是别的数字。
     ///    之所以不把 exe 版本读出来显示：那样在单元测试（没有 exe 资源）里会取到空值。
     /// </summary>
-    public const string Version = "1.0.0";
+    public const string Version = "1.0.1";
 
     /// <summary>当前发布阶段说明。</summary>
     public const string Stage = "V1 正式版";

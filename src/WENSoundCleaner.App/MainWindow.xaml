@@ -6,6 +6,7 @@
         xmlns:local="clr-namespace:WENSoundCleaner.App"
         mc:Ignorable="d"
         Title="WEN Sound Cleaner"
+        Icon="Assets/app.ico"
         Height="920" Width="1500"
         MinHeight="560" MinWidth="820"
         Background="{DynamicResource AudioToolBackgroundBrush}"
