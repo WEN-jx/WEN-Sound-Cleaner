@@ -9,13 +9,33 @@ namespace WENSoundCleaner.Tests;
 public class AppPathsTests
 {
     [Fact]
-    public void Default_DataRoot_ShouldBeOnDriveE()
+    public void Default_DataRoot_Follows_The_Documented_Precedence()
     {
+        // 不再断言"一定是 E 盘"：换台没有 E 盘的机器，那条断言只会误报。
+        // 现在断言的是**规则本身**，任何机器上都成立。
         var paths = AppPaths.Default;
+        var overridden = Environment.GetEnvironmentVariable(AppPaths.DataRootEnvironmentVariable);
 
-        Assert.Equal(@"E:\WEN Sound Cleaner Data", paths.DataRoot);
-        Assert.StartsWith(@"E:\", paths.DataRoot, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain(@"C:\", paths.DataRoot, StringComparison.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(overridden))
+        {
+            Assert.Equal(overridden.Trim(), paths.DataRoot);
+            return;
+        }
+
+        if (Directory.Exists(@"E:\"))
+        {
+            Assert.Equal(@"E:\WEN Sound Cleaner Data", paths.DataRoot);
+            return;
+        }
+
+        // 没有 E 盘：必须落在非系统盘；只有整机仅剩系统盘时才允许降级到 LocalApplicationData。
+        var systemRoot = Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\";
+        var onSystemDrive = paths.DataRoot.StartsWith(systemRoot, StringComparison.OrdinalIgnoreCase);
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+
+        Assert.True(
+            !onSystemDrive || paths.DataRoot.StartsWith(localAppData, StringComparison.OrdinalIgnoreCase),
+            $"没有 E 盘时，数据根不应落在系统盘上（当前：{paths.DataRoot}）。");
     }
 
     [Fact]

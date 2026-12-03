@@ -11,11 +11,60 @@ namespace WENSoundCleaner.Core;
 /// </summary>
 public sealed class AppPaths
 {
-    /// <summary>默认的数据根目录。</summary>
+    /// <summary>环境变量覆盖键：部署脚本或换机时显式指定数据根。</summary>
+    public const string DataRootEnvironmentVariable = "WEN_SOUND_CLEANER_DATA_ROOT";
+
+    /// <summary>无环境变量、且本机有 E 盘时使用的默认数据根。</summary>
     public const string DefaultDataRoot = @"E:\WEN Sound Cleaner Data";
 
-    /// <summary>指向真实数据目录的默认实例。</summary>
-    public static AppPaths Default { get; } = new(DefaultDataRoot);
+    /// <summary>指向真实数据目录的默认实例（解析规则见 <see cref="ResolveDefaultDataRoot"/>）。</summary>
+    public static AppPaths Default { get; } = new(ResolveDefaultDataRoot());
+
+    /// <summary>
+    /// 解析当前机器实际使用的数据根。优先级：
+    /// <list type="number">
+    /// <item>环境变量 <c>WEN_SOUND_CLEANER_DATA_ROOT</c>（显式指定，最高）；</item>
+    /// <item>本机存在 E 盘 → 沿用 <see cref="DefaultDataRoot"/>（既有数据都在这里）；</item>
+    /// <item>没有 E 盘 → 第一个可用的非系统盘，绝不占用系统盘；</item>
+    /// <item>整机只有系统盘 → 才降级到 LocalApplicationData。</item>
+    /// </list>
+    /// </summary>
+    public static string ResolveDefaultDataRoot()
+    {
+        var overridden = Environment.GetEnvironmentVariable(DataRootEnvironmentVariable);
+        if (!string.IsNullOrWhiteSpace(overridden))
+        {
+            return overridden.Trim();
+        }
+
+        if (Directory.Exists(@"E:\"))
+        {
+            return DefaultDataRoot;
+        }
+
+        try
+        {
+            var systemRoot = Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\";
+
+            var alternative = DriveInfo.GetDrives()
+                .Where(d => d.DriveType == DriveType.Fixed && d.IsReady)
+                .FirstOrDefault(d => !string.Equals(
+                    d.RootDirectory.FullName, systemRoot, StringComparison.OrdinalIgnoreCase));
+
+            if (alternative is not null)
+            {
+                return Path.Combine(alternative.RootDirectory.FullName, "WEN Sound Cleaner Data");
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 枚举驱动器失败就按第 4 条降级，但不因此让程序起不来。
+        }
+
+        return Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "WEN Sound Cleaner Data");
+    }
 
     /// <summary>
     /// 用指定的数据根目录创建路径规划。
