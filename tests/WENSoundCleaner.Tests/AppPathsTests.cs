@@ -21,13 +21,15 @@ public class AppPathsTests
     [Fact]
     public void Default_DatabaseFile_ShouldBeInDatabaseSubfolder()
     {
+        // 只断言"相对数据根的结构"，不写死盘符：
+        // 换盘、换机器、或将来把数据根做成可配置，这条测试都不该失败。
         var paths = AppPaths.Default;
 
-        Assert.Equal(@"E:\WEN Sound Cleaner Data\Database", paths.DatabaseDirectory);
-        Assert.Equal(@"E:\WEN Sound Cleaner Data\Database\wensoundcleaner.db", paths.DatabaseFile);
-        Assert.Equal(@"E:\WEN Sound Cleaner Data\Logs", paths.LogsDirectory);
-        Assert.Equal(@"E:\WEN Sound Cleaner Data\Cache", paths.CacheDirectory);
-        Assert.Equal(@"E:\WEN Sound Cleaner Data\Backup", paths.BackupDirectory);
+        Assert.Equal(Path.Combine(paths.DataRoot, "Database"), paths.DatabaseDirectory);
+        Assert.Equal(Path.Combine(paths.DataRoot, "Database", "wensoundcleaner.db"), paths.DatabaseFile);
+        Assert.Equal(Path.Combine(paths.DataRoot, "Logs"), paths.LogsDirectory);
+        Assert.Equal(Path.Combine(paths.DataRoot, "Cache"), paths.CacheDirectory);
+        Assert.Equal(Path.Combine(paths.DataRoot, "Backup"), paths.BackupDirectory);
     }
 
     [Fact]

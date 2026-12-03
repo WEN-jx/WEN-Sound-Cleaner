@@ -385,6 +385,7 @@ public sealed class PlatformGateway : IPlatformGateway
                 Version = AppInfo.Version,
                 Kind = PlatformIntegrationOptions.Kind,
                 Capabilities = _options.Capabilities,
+                CapabilityDeclarations = _options.CapabilityDeclarations,
                 HostExecutablePath = _options.HostExecutablePath,
                 AutoStartHost = _options.AutoStartHost,
                 ClientProtocolVersion = PlatformIntegrationOptions.ProtocolVersion,
@@ -622,9 +623,17 @@ public sealed class PlatformGateway : IPlatformGateway
                     break;
                 }
 
-                // ⚠️ 移动与重命名在 Platform 侧走【同一个】方法：
-                //    UpdateAssetLocation 产生 AssetMoved 事件，Asset ID 不变。
-                //    Platform 1.0 没有单独的 Rename 方法（AssetRenamed 事件无发送点）。
+                // 1) 公共文件身份（ADR-012）：FileId 不变，只换 LocationId 并保留历史位置。
+                await SyncMovedAssetFileAsync(
+                    client,
+                    assetId.Value,
+                    item.OldPath,
+                    item.NewPath!,
+                    isRename: item.Kind == OutboundEventKind.FileRenamed,
+                    operationId: item.BatchId,
+                    ct).ConfigureAwait(false);
+
+                // 2) 资产快照的位置信息照旧更新（UpdateAssetLocation 产生 AssetMoved，Asset ID 不变）。
                 await client.UpdateAssetLocationAsync(
                     assetId.Value, item.NewPath!, item.OldPath, item.BatchId, ct).ConfigureAwait(false);
 
@@ -642,6 +651,33 @@ public sealed class PlatformGateway : IPlatformGateway
             case OutboundEventKind.FileDeleted:
             case OutboundEventKind.FileRestored:
             case OutboundEventKind.FileMissing:
+            {
+                // 1.4 起有了 SetAssetFileState：文件消失不再等于"无法上报"。
+                var file = _database.GetFileById(item.FileId);
+                if (file is null)
+                {
+                    break;
+                }
+
+                var lookup = await client.GetAssetFileByPathAsync(file.FullPath, ct).ConfigureAwait(false);
+                if (!lookup.Found || lookup.File is null)
+                {
+                    _log.Info(
+                        $"FileMissing：Platform 侧没有这个路径的绑定（fileId={item.FileId}），"
+                        + "说明它从未被上报过，无需变更状态。");
+                    break;
+                }
+
+                // 卷离线 ≠ 文件被删：状态必须区分，否则盘插回来后会被当成新文件。
+                var target = AssetStateMapping.IsVolumeOnline(file.FullPath)
+                    ? AssetFileState.Missing
+                    : AssetFileState.OfflineVolume;
+
+                await client.SetAssetFileStateAsync(lookup.File.FileId, target, ct).ConfigureAwait(false);
+                _log.Info($"已上报文件状态：fileId={lookup.File.FileId} → {target}");
+                break;
+            }
+
             case OutboundEventKind.VolumeOffline:
                 // ⭐ 协议缺口：Platform 1.0 没有能表达这些变化的写方法。
                 //    如实记录，不假装成功（见类型注释里的缺口说明）。
@@ -653,6 +689,56 @@ public sealed class PlatformGateway : IPlatformGateway
             default:
                 _log.Warn($"未知的出站事件类型：{item.Kind}");
                 break;
+        }
+    }
+
+    /// <summary>
+    /// 同步一次"文件搬家"：保证 Platform 侧的 FileId 不因改名/移动而改变。
+    /// </summary>
+    /// <remarks>
+    /// 顺序是有讲究的：先按旧路径反查已登记的文件身份；查不到才补绑（兼容从未上报过的文件）；
+    /// 最后才 Move。若直接 Move 而没有身份，Platform 会找不到要移动的对象。
+    /// 失败只记日志：位置变化已经通过 UpdateAssetLocation 上报，身份同步是加固而非前提。
+    /// </remarks>
+    private async Task SyncMovedAssetFileAsync(
+        PlatformClient client,
+        AssetId assetId,
+        string? oldPath,
+        string newPath,
+        bool isRename,
+        string? operationId,
+        CancellationToken ct)
+    {
+        try
+        {
+            AssetFileRecord? record = null;
+            if (!string.IsNullOrWhiteSpace(oldPath))
+            {
+                var lookup = await client.GetAssetFileByPathAsync(oldPath, ct).ConfigureAwait(false);
+                record = lookup.Found ? lookup.File : null;
+            }
+
+            if (record is null)
+            {
+                var bindPath = string.IsNullOrWhiteSpace(oldPath) ? newPath : oldPath;
+                record = await client.BindAssetFileAsync(assetId, bindPath!, ct: ct).ConfigureAwait(false);
+            }
+
+            if (record is null)
+            {
+                return;
+            }
+
+            if (!string.Equals(record.Path, newPath, StringComparison.OrdinalIgnoreCase))
+            {
+                await client.MoveAssetFileAsync(
+                    record.FileId, newPath, isRename: isRename, operationId: operationId, ct: ct)
+                    .ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _log.Warn($"同步公共文件身份失败（assetId={assetId}，{oldPath} → {newPath}）：{ex.Message}", ex);
         }
     }
 
@@ -721,6 +807,18 @@ public sealed class PlatformGateway : IPlatformGateway
         };
 
         var asset = await client.CreateAssetAsync(draft, ct).ConfigureAwait(false);
+
+        // ADR-012：把物理路径登记进 asset_file_map，别人才可能按路径反查到同一个文件身份。
+        // 失败不推翻资产创建——资产已经建好了，丢一次绑定比丢一个资产轻。
+        try
+        {
+            await client.BindAssetFileAsync(
+                asset.AssetId, file.FullPath, file.FileHash, file.FileSize, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _log.Warn($"登记公共文件身份失败（fileId={fileId}，path={file.FullPath}）：{ex.Message}", ex);
+        }
 
         // ---------- 把 Platform 发的身份记到本地 ----------
         // ⚠️ 这一步【必须】成功，否则刚才那次 CreateAsset 就白做了：

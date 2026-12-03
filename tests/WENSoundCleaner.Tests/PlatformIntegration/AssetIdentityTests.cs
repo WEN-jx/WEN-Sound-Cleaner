@@ -239,22 +239,26 @@ public sealed class AssetIdentityTests
     }
 
     [Fact]
-    public void FileAssetMap_HasForeignKeyCascade_ToFiles()
+    public void FileAssetMap_HasNoForeignKey_SoIdentityOutlivesTheFile()
     {
+        // 这条测试在 2026-12-03 被**反转**了。
+        // 原来的断言是"删文件时映射必须跟着级联删除，别留孤儿"。
+        // 那个设计会让"删库后重新添加同一目录"生成新的 asset_id，
+        // Platform 侧看到的是"旧资产消失 + 新资产出现"，与「身份不可丢失」冲突。
+        // 现在改为：映射独立存活。孤儿映射是**有意保留**的，不是脏数据
+        // （file_id 是自增值、不复用，不会串到别的文件上）。
         using var fixture = new PlatformTaskFixture();
         var db = fixture.Db;
 
-        var (fileId, assetId) = fixture.AddMappedFile(@"C:\lib\cascade.wav");
+        var (fileId, assetId) = fixture.AddMappedFile(@"C://lib//cascade.wav");
         Assert.Equal(1, fixture.AssetMap.CountMappings());
 
         // 直接删 Files 行（生产里由库删除流程触发）。
         ExecuteSql(fixture, $"DELETE FROM Files WHERE Id = {fileId};");
 
-        // 外键 ON DELETE CASCADE 必须真实生效（连接串开了 Foreign Keys）。
-        // 不生效的话会留下一条指向不存在文件的孤儿映射，
-        // 之后 TryGetFileId(assetId) 会返回一个已经不存在的 file_id。
-        Assert.Equal(0, fixture.AssetMap.CountMappings());
-        Assert.Null(fixture.AssetMap.TryGetFileId(assetId));
+        Assert.Equal(0, CountFilesWithId(db, fileId));
+        Assert.Equal(1, fixture.AssetMap.CountMappings());
+        Assert.Equal(fileId, fixture.AssetMap.TryGetFileId(assetId));
     }
 
     // ============================================================
@@ -312,6 +316,15 @@ public sealed class AssetIdentityTests
         }
 
         return rows;
+    }
+
+    private static long CountFilesWithId(DatabaseService db, long fileId)
+    {
+        using var connection = db.OpenConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM Files WHERE Id = $id;";
+        command.Parameters.AddWithValue("$id", fileId);
+        return Convert.ToInt64(command.ExecuteScalar());
     }
 
     private static IReadOnlyList<string> SnapshotFiles(DatabaseService db)

@@ -581,7 +581,10 @@ public sealed class PlatformStage6AcceptanceTests
         // 管道名不一致 = 连接超时；协议版本不一致 = 兼容性检查失败；
         // 应用 ID 变了 = 在 Platform 眼里变成一个新应用（任务、幂等键、事件来源全部错位）。
         Assert.Equal("WEN.Audio.Platform.v1", PlatformIntegrationOptions.DefaultPipeName);
-        Assert.Equal("1.0", PlatformIntegrationOptions.ProtocolVersion);
+        // 断言"跟随 Platform 契约的当前版本"，而不是写死某个号：
+        // 写死会变成"平台升了、Cleaner 还报旧版本"，而这种漂移不报错，
+        // 只会让新方法悄悄不可用（Library 就因此在 1.2 上停了两个版本）。
+        Assert.Equal(WEN.Audio.Contracts.ProtocolVersions.Current, PlatformIntegrationOptions.ProtocolVersion);
         Assert.Equal("wen.sound-cleaner", PlatformIntegrationOptions.DefaultApplicationId);
         Assert.Equal(ApplicationKind.SoundCleaner, PlatformIntegrationOptions.Kind);
     }

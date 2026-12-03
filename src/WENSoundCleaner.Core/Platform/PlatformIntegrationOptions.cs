@@ -49,10 +49,10 @@ public sealed record PlatformIntegrationOptions
     /// <summary>
     /// 客户端协议版本（<c>CheckCompatibility</c> 用）。
     ///
-    /// Platform 的兼容规则：主版本相同 且 客户端 ≥ 服务端 <c>minClientProtocolVersion</c>。
-    /// 1.0 对 1.0 服务端是兼容的。
+    /// 跟随 Platform 契约的当前版本，而不是写死 —— 写死意味着"平台升级了、Cleaner 还在报旧版本"，
+    /// 而这种漂移不会报错，只会让新方法悄悄不可用（Library 就因此落后了两个版本）。
     /// </summary>
-    public const string ProtocolVersion = "1.0";
+    public static string ProtocolVersion => ProtocolVersions.Current;
 
     /// <summary>是否启用接入。默认 false（灰度开关）。</summary>
     public bool Enabled { get; init; }
@@ -83,6 +83,12 @@ public sealed record PlatformIntegrationOptions
 
     /// <summary>声明的能力。见 <see cref="DeclaredCapabilities"/>。</summary>
     public IReadOnlyList<Capability> Capabilities { get; init; } = DeclaredCapabilities;
+
+    /// <summary>
+    /// 可扩展能力声明（v1.1+）。与枚举 <see cref="Capabilities"/> 是两套，Platform 按"或"合并。
+    /// </summary>
+    public IReadOnlyList<CapabilityDeclaration> CapabilityDeclarations { get; init; } =
+        DeclaredCapabilityDeclarations;
 
     /// <summary>Host 可执行文件路径（可选，用于自动拉起；默认不拉起）。</summary>
     public string? HostExecutablePath { get; init; }
@@ -121,6 +127,14 @@ public sealed record PlatformIntegrationOptions
     /// 所以声明 Organize 就足以报告 Delete 类型的操作。
     /// ⇒ 不需要任何协议扩展。此观察已登记在 Stage 1 决策记录。
     /// </summary>
+    /// <summary>
+    /// 字符串能力声明。旧枚举里没有"读能力说明书"这一项，只能走这里。
+    /// </summary>
+    public static IReadOnlyList<CapabilityDeclaration> DeclaredCapabilityDeclarations { get; } =
+    [
+        new CapabilityDeclaration { Name = CapabilityNames.CapabilityRead },
+    ];
+
     public static IReadOnlyList<Capability> DeclaredCapabilities { get; } =
     [
         Capability.Scan,

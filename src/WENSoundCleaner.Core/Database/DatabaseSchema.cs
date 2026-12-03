@@ -148,10 +148,15 @@ internal static class DatabaseSchema
         --    537,953 行真实数据、被 7 个索引和全部查询依赖。独立表把风险
         --    限制在「多一张空表」这个范围内 —— 回退只需要 DROP 它。
         --
-        -- ⚠️ ON DELETE CASCADE：删掉一个音频库时 Files 记录会级联删除
-        --    （见 FK_Files_Libraries），这里的映射必须跟着走，否则会留下
-        --    一批指向已不存在文件的孤儿身份。本项目连接串启用了
-        --    Foreign Keys=True（见 DatabaseService），所以级联是真实生效的。
+        -- ⚠️ 【刻意没有外键、更没有 ON DELETE CASCADE】（2026-12-03 修正）
+        --    早先这里挂了 FK 到 Files 并级联删除，理由是"别留孤儿映射"。
+        --    那个理由站不住：删掉一个音频库时 Files 会级联删除（见
+        --    FK_Files_Libraries），若映射跟着消失，同一个目录再添加回来时
+        --    会生成新的 asset_id —— Platform 侧看到的是"旧资产消失 + 新资产
+        --    出现"，与「资产身份不可丢失」直接冲突。
+        --    也不改成 RESTRICT：那会让删库直接因外键冲突失败，等于堵死删除。
+        --    所以这里既无外键、也无级联。留下的是"指向已删除文件的映射行"，
+        --    file_id 不复用（Files.Id 是自增值），因此不会串到别的文件上。
         --
         -- ============================================================
         -- ⭐⭐ 为什么是【两个】资产 ID 列（对 Platform 施工单 §1.1 的偏离）
@@ -197,9 +202,11 @@ internal static class DatabaseSchema
             -- 映射建立时间（yyyy-MM-dd HH:mm:ss.fff，与全库时间约定一致）。
             mapped_at          TEXT    NOT NULL,
 
-            CONSTRAINT FK_FileAssetMap_Files
-                FOREIGN KEY (file_id) REFERENCES Files (Id) ON DELETE CASCADE,
-
+            -- 【刻意不设 ON DELETE CASCADE】
+            -- 删库时 Files 行会随 Libraries 级联删除，但资产身份映射必须独立存活：
+            -- 身份丢失后，重新添加同一目录会生成新的 asset_id，Platform 侧看到的
+            -- 是"旧资产消失 + 新资产出现"，与"资产身份不可丢失"直接冲突。
+            -- 也不设 RESTRICT：那会让删库直接因外键冲突失败，等于把删除功能堵死。
             CONSTRAINT CK_FileAssetMap_AssetId_NotEmpty
                 CHECK (length(trim(asset_id)) > 0)
         );

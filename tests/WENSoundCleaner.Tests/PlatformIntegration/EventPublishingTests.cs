@@ -140,7 +140,10 @@ public sealed class EventPublishingTests
 
         Assert.False(options.Enabled);
         Assert.Equal("wen.sound-cleaner", options.ApplicationId);
-        Assert.Equal("1.0", PlatformIntegrationOptions.ProtocolVersion);
+        // 断言"跟随 Platform 契约的当前版本"，而不是写死某个号：
+        // 写死会变成"平台升了、Cleaner 还报旧版本"，而这种漂移不报错，
+        // 只会让新方法悄悄不可用（Library 就因此在 1.2 上停了两个版本）。
+        Assert.Equal(WEN.Audio.Contracts.ProtocolVersions.Current, PlatformIntegrationOptions.ProtocolVersion);
     }
 
     [Fact]
