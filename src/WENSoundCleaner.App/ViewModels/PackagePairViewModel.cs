@@ -113,6 +113,7 @@ public sealed class PackagePairViewModel : ObservableObject
     private string _comparisonTitleText = "还没有选择要对比的一对音效包。";
     private string _summaryLineText = string.Empty;
     private string _relationTitleText = string.Empty;
+    private string _relationAccentKey = "Accent";
     private string _relationExplanationText = string.Empty;
     private string _certaintyNoteText = string.Empty;
     private bool _hasCertaintyNote;
@@ -611,6 +612,13 @@ public sealed class PackagePairViewModel : ObservableObject
     {
         get => _relationTitleText;
         private set => SetProperty(ref _relationTitleText, value);
+    }
+
+    /// <summary>关系卡片语义色键（Accent / Warn / Danger），冲突与部分重叠不再误用绿色。</summary>
+    public string RelationAccentKey
+    {
+        get => _relationAccentKey;
+        private set => SetProperty(ref _relationAccentKey, value);
     }
 
     /// <summary>「B 包含 A 中的全部文件，并额外拥有 12 个文件。」</summary>
@@ -1213,6 +1221,11 @@ public sealed class PackagePairViewModel : ObservableObject
         var relation = comparison.Relation;
 
         RelationTitleText = relation.Title;
+        RelationAccentKey = relation.ConflictCount > 0
+            ? "Danger"
+            : relation.Kind == FolderRelationKind.Differ
+                ? "Warn"
+                : "Accent";
         RelationExplanationText = relation.Explanation;
         CertaintyNoteText = relation.CertaintyNote;
         HasCertaintyNote = CertaintyNoteText.Length > 0;
@@ -1400,6 +1413,7 @@ public sealed class PackagePairViewModel : ObservableObject
         ConflictBlockNoteText = string.Empty;
         SummaryLineText = string.Empty;
         RelationTitleText = string.Empty;
+        RelationAccentKey = "Accent";
         RelationExplanationText = string.Empty;
         CompletenessText = string.Empty;
         ComparisonTitleText = "还没有选择要对比的一对音效包。";

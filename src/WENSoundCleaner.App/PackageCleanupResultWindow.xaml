@@ -5,23 +5,22 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         mc:Ignorable="d"
         Title="音效包删除结果"
+        Icon="Assets/app.ico"
+        Background="{DynamicResource AudioToolBackgroundBrush}"
         Width="860" Height="580"
         MinWidth="640" MinHeight="420"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False">
 
-    <!--
-        ============================================================
-        删除结果
-        ============================================================
-        这里报的是【实际结果】，不是确认窗口上那份【理论值】。
-        两者一定会有出入（文件被占用、目录已经被人删了……），
-        所以绝不能把确认窗口上的数字直接当成结果报给用户。
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Themes/AudioToolTheme.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Window.Resources>
 
-        跳过和失败【都要带上原因】—— 悄悄少删几个包比报错更糟。
-    -->
-
-    <Grid Margin="16">
+    <Grid Margin="18">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -31,25 +30,21 @@
 
         <TextBlock Grid.Row="0"
                    x:Name="ResultHeadlineText"
-                   FontSize="16"
-                   FontWeight="SemiBold"
-                   TextWrapping="Wrap" />
+                   Style="{StaticResource AudioToolDialogTitleText}" />
 
         <TextBlock Grid.Row="1"
                    x:Name="ResultSummaryText"
-                   Margin="0,8,0,0"
-                   TextWrapping="Wrap" />
+                   Style="{StaticResource AudioToolSecondaryText}"
+                   Margin="0,8,0,0" />
 
-        <Border Grid.Row="2"
-                BorderBrush="#DDDDDD"
-                BorderThickness="1"
-                Padding="8"
-                Margin="0,12,0,0">
+        <Border Grid.Row="2" Style="{StaticResource AudioToolSunkenCard}" Padding="12" Margin="0,12,0,0">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
                 <ItemsControl x:Name="ResultItemsControl">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <Border BorderBrush="#EEEEEE" BorderThickness="0,0,0,1" Padding="0,6">
+                            <Border BorderBrush="{DynamicResource AudioToolBorderSubtleBrush}"
+                                    BorderThickness="0,0,0,1"
+                                    Padding="0,8">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
@@ -59,30 +54,31 @@
 
                                     <TextBlock Grid.Column="0"
                                                Text="{Binding OutcomeText}"
-                                               Width="52"
+                                               Style="{StaticResource AudioToolBodyText}"
+                                               Width="58"
                                                VerticalAlignment="Top"
                                                FontWeight="SemiBold" />
 
                                     <StackPanel Grid.Column="1">
-                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                                        <TextBlock Text="{Binding Name}"
+                                                   Style="{StaticResource AudioToolBodyText}"
+                                                   FontWeight="SemiBold" />
                                         <TextBlock Text="{Binding FullPath}"
-                                                   FontSize="11"
-                                                   Foreground="#666666"
+                                                   Style="{StaticResource AudioToolMonoText}"
                                                    TextTrimming="CharacterEllipsis"
-                                                   ToolTip="{Binding FullPath}" />
-                                        <TextBlock Text="{Binding Reason}"
-                                                   FontSize="11"
-                                                   Foreground="#A05000"
-                                                   TextWrapping="Wrap"
+                                                   ToolTip="{Binding FullPath}"
                                                    Margin="0,2,0,0" />
+                                        <TextBlock Text="{Binding Reason}"
+                                                   Style="{StaticResource AudioToolWarnText}"
+                                                   FontSize="11"
+                                                   Margin="0,3,0,0" />
                                     </StackPanel>
 
                                     <TextBlock Grid.Column="2"
                                                Text="{Binding DetailText}"
-                                               FontSize="11"
-                                               Foreground="#666666"
+                                               Style="{StaticResource AudioToolMutedText}"
                                                VerticalAlignment="Top"
-                                               Margin="8,2,0,0" />
+                                               Margin="10,2,0,0" />
                                 </Grid>
                             </Border>
                         </DataTemplate>
@@ -97,7 +93,7 @@
                     Margin="0,14,0,0">
             <Button x:Name="CloseResultButton"
                     Content="关闭"
-                    Padding="18,6"
+                    Style="{StaticResource AudioToolAccentButton}"
                     IsDefault="True"
                     IsCancel="True"
                     Click="CloseButton_Click" />

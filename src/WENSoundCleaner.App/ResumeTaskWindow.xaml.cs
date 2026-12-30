@@ -22,6 +22,7 @@ public partial class ResumeTaskWindow : Window
         ArgumentNullException.ThrowIfNull(decision);
 
         InitializeComponent();
+        Services.ThemeManager.ApplyToWindow(this);
 
         ViewModel = new ResumeTaskViewModel(decision);
         DataContext = ViewModel;

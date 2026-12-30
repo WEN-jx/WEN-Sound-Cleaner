@@ -59,6 +59,9 @@ public sealed class AppServices
         LibraryState = new LibraryStateStore(paths.LibraryStateFile);
         Changes = new LibraryChangeDetector();
 
+        // ---------- 统一滚动文件日志（Logs\cleaner.log） ----------
+        Logger = new FilePlatformLogger(paths.LogsDirectory);
+
         // ---------- 操作闸门（V1.6 Step 2 §十八；R1 扩大到全部会动文件/写库的操作） ----------
         // ⚠️ 全程序【只有一个】闸门实例，而且是【先造它、再拿它去建服务】。
         // 扫描 / 移动 / Hash / 清理 / 合并 / 补读 / 空文件夹清理必须抢同一把锁；
@@ -89,7 +92,7 @@ public sealed class AppServices
             Platform = new PlatformGateway(
                 platformOptions,
                 database,
-                logger: null,
+                logger: Logger,
                 new PlatformTaskWiring(
                     paths.PlatformTaskJournalFile,
 
@@ -107,7 +110,7 @@ public sealed class AppServices
                     // 处理器**惰性**构造：这个委托要到 StartTaskLoopAsync 那一刻才被调用。
                     eventSink =>
                     [
-                        new HashAssetTaskHandler(database, eventSink),
+                        new HashAssetTaskHandler(database, eventSink, Operations),
                         new FileMoveTaskHandler(database, RequireWorkflow(workflowForTasks), renames: false),
                         new FileMoveTaskHandler(database, RequireWorkflow(workflowForTasks), renames: true),
                     ]));
@@ -138,11 +141,11 @@ public sealed class AppServices
 
         // 撤销（Stage 8）：定位器也是「知道 Windows 回收站长什么样」的东西，
         // 同样只把接口留给 Core。
-        Restore = new RestoreService(database, new RecycleBinParser(), recycleBinLocator, new RestoreFileMover(), events);
+        Restore = new RestoreService(database, new RecycleBinParser(), recycleBinLocator, new RestoreFileMover(), events, Operations);
 
         // 音效包（Stage 9）：包清单完全从 Files 表派生，没有新表、没有第二套目录索引。
         Packages = new PackageService(database);
-        PackageCleanup = new PackageCleanupService(database, recycleBin, directoryRecycleBin);
+        PackageCleanup = new PackageCleanupService(database, recycleBin, directoryRecycleBin, Operations);
 
         // 「音效包重复清理」（Stage 9.1）：把【已有的精确重复结果】按父文件夹
         // 聚合成包对。⚠️ 它不扫描磁盘、不重算 Hash —— 只走 SQL。
@@ -213,6 +216,9 @@ public sealed class AppServices
 
     /// <summary>数据目录规划。</summary>
     public AppPaths Paths { get; }
+
+    /// <summary>滚动文件日志（Logs\cleaner.log）。</summary>
+    public FilePlatformLogger Logger { get; }
 
     /// <summary>数据库服务（引擎层，界面一般不直接用）。</summary>
     public DatabaseService Database { get; }
@@ -396,7 +402,8 @@ public sealed class AppServices
             AppPaths.Default,
             new WindowsRecycleBinService(),
             new RecycleBinLayout(CurrentUserSid()),
-            directoryRecycleBin: null);
+            directoryRecycleBin: null,
+            journalMode: "wal");
 
     /// <summary>
     /// 按指定数据目录建立服务，并**按该目录下的用户配置**决定要不要接入 Platform。
@@ -412,7 +419,8 @@ public sealed class AppServices
         AppPaths paths,
         IRecycleBinService recycleBin,
         IRecycleBinLocator recycleBinLocator,
-        IDirectoryRecycleBinService? directoryRecycleBin = null)
+        IDirectoryRecycleBinService? directoryRecycleBin = null,
+        string? journalMode = null)
     {
         ArgumentNullException.ThrowIfNull(paths);
 
@@ -423,7 +431,8 @@ public sealed class AppServices
             recycleBin,
             recycleBinLocator,
             directoryRecycleBin,
-            settings.ToOptions());
+            settings.ToOptions(),
+            journalMode);
     }
 
     /// <summary>

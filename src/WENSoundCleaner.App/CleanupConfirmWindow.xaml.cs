@@ -21,6 +21,7 @@ public partial class CleanupConfirmWindow : Window
         ArgumentNullException.ThrowIfNull(plan);
 
         InitializeComponent();
+        Services.ThemeManager.ApplyToWindow(this);
 
         ViewModel = new CleanupConfirmViewModel(plan);
         DataContext = ViewModel;

@@ -30,6 +30,7 @@ public partial class MergeWindow : Window
         ArgumentNullException.ThrowIfNull(viewModel);
 
         InitializeComponent();
+        Services.ThemeManager.ApplyToWindow(this);
 
         DataContext = viewModel;
         Loaded += OnLoaded;

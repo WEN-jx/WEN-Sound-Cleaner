@@ -246,8 +246,8 @@ public sealed class MergeService : IMergeService
         ArgumentNullException.ThrowIfNull(plan);
 
         // ---------- 操作闸门（R1） ----------
-        // 合并会复制文件、可能删源包、并写库。拿不到闸门就【一步都不走】，
-        // 如实返回「本次合并未开始」，绝不排队等、绝不碰任何文件。
+        // 使用可嵌套作用域：合并内部会调用 PackageCleanupService（它自己也取闸门）。
+        using var nested = _gate.BeginNestedScope();
         using var gateLease = _gate.TryEnter(OperationGate.ScopeMerge);
 
         if (gateLease is null)

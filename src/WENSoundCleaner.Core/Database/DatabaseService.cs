@@ -32,9 +32,11 @@ public sealed class DatabaseService
     /// </summary>
     private readonly string? _journalMode;
 
-    // 批量写入事务。不为 null 时，所有命令都复用同一个连接和事务。
+    // 批量写入事务（受 _batchLock 保护状态读写）。仅开启该批次的线程复用同一个连接和事务，避免跨线程串用连接。
+    private readonly Lock _batchLock = new();
     private SqliteConnection? _batchConnection;
     private SqliteTransaction? _batchTransaction;
+    private int _batchThreadId;
 
     /// <summary>
     /// 创建数据库服务。
@@ -85,6 +87,9 @@ public sealed class DatabaseService
 
             // SQLite 默认不强制外键约束，必须每个连接显式打开，否则 FK 形同虚设
             ForeignKeys = true,
+
+            // 命令级超时 60s，配合连接级 busy_timeout 防止并发读写时瞬时触发 SQLite Error 5
+            DefaultTimeout = 60,
         }.ToString();
     }
 
@@ -150,6 +155,17 @@ public sealed class DatabaseService
             throw new InvalidOperationException(
                 $"journal 模式设置失败：期望 '{journalMode}'，实际 '{actual ?? "<null>"}'。");
         }
+    }
+
+    /// <summary>
+    /// 在连接上设置 SQLite 锁等待超时（默认 30 秒），避免并发读写或短时写锁立刻抛 SQLite Error 5 (database is locked)。
+    /// 属于连接级内存参数，不修改磁盘文件或 journal 模式。
+    /// </summary>
+    internal static void ApplyBusyTimeout(SqliteConnection connection, int timeoutMs = 30_000)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = $"PRAGMA busy_timeout = {timeoutMs};";
+        command.ExecuteNonQuery();
     }
 
     /// <summary>数据库文件的完整路径。</summary>
@@ -320,30 +336,54 @@ public sealed class DatabaseService
     /// </summary>
     public IDisposable BeginBatch()
     {
-        if (_batchConnection is not null)
+        SqliteConnection connection;
+        lock (_batchLock)
         {
-            throw new InvalidOperationException("已经有一个批次正在进行中，不支持嵌套。");
+            if (_batchConnection is not null)
+            {
+                throw new InvalidOperationException("已经有一个批次正在进行中，不支持嵌套。");
+            }
+
+            connection = new SqliteConnection(_connectionString);
+            connection.Open();
+
+            try
+            {
+                // 连接级锁等待超时 + journal 模式
+                ApplyBusyTimeout(connection);
+                ApplyJournalMode(connection, _journalMode);
+
+                _batchTransaction = connection.BeginTransaction();
+                _batchConnection = connection;
+                _batchThreadId = Environment.CurrentManagedThreadId;
+            }
+            catch
+            {
+                _batchTransaction?.Dispose();
+                _batchTransaction = null;
+                _batchConnection = null;
+                _batchThreadId = 0;
+                connection.Dispose();
+                throw;
+            }
         }
-
-        var connection = new SqliteConnection(_connectionString);
-        connection.Open();
-
-        // 批次连接也是自己开的，同样要设一遍 journal 模式（null 时是空操作）
-        ApplyJournalMode(connection, _journalMode);
-
-        _batchConnection = connection;
-        _batchTransaction = connection.BeginTransaction();
 
         return new BatchScope(this);
     }
 
     private void EndBatch()
     {
-        var transaction = _batchTransaction;
-        var connection = _batchConnection;
+        SqliteTransaction? transaction;
+        SqliteConnection? connection;
 
-        _batchTransaction = null;
-        _batchConnection = null;
+        lock (_batchLock)
+        {
+            transaction = _batchTransaction;
+            connection = _batchConnection;
+            _batchTransaction = null;
+            _batchConnection = null;
+            _batchThreadId = 0;
+        }
 
         if (transaction is null || connection is null)
         {
@@ -1157,12 +1197,18 @@ public sealed class DatabaseService
         }
 
         var items = new List<DuplicateHashGroup>(normalizedPageSize);
+        long? totalCount = null;
 
         using (var scope = CreateCommand())
         {
             var command = scope.Command;
+
+            // 单次 GROUP BY 配合窗口函数 COUNT(*) OVER()，避免翻页时连续扫描两遍全表，且零过期缓存风险。
             command.CommandText = """
-                SELECT FileHash, COUNT(*) AS CopyCount, MIN(FileSize) AS FileSize
+                SELECT FileHash,
+                       COUNT(*) AS CopyCount,
+                       MIN(FileSize) AS FileSize,
+                       COUNT(*) OVER() AS TotalGroups
                 FROM Files
                 WHERE FileHash IS NOT NULL AND Status = $active
                 GROUP BY FileHash
@@ -1177,6 +1223,7 @@ public sealed class DatabaseService
             using var reader = command.ExecuteReader();
             while (reader.Read())
             {
+                totalCount ??= reader.GetInt64(3);
                 items.Add(new DuplicateHashGroup
                 {
                     FileHash = reader.GetString(0),
@@ -1191,7 +1238,7 @@ public sealed class DatabaseService
             Items = items,
             Page = normalizedPage,
             PageSize = normalizedPageSize,
-            TotalCount = CountDuplicateHashGroups(),
+            TotalCount = totalCount ?? CountDuplicateHashGroups(),
         };
     }
 
@@ -2233,6 +2280,8 @@ public sealed class DatabaseService
     /// 临时表只活在临时文件里，不会在数据库文件上留下任何东西。
     /// </summary>
     /// <param name="limit">最多返回多少对，会被夹到 1..<see cref="MaxPackagePairs"/>。</param>
+    private const string FilesDerivedTempTable = "wsc_pair_f";
+
     public PackagePairAnalysis LoadPackagePairAnalysis(int limit = MaxPackagePairs)
     {
         var normalizedLimit = Math.Clamp(limit, 1, MaxPackagePairs);
@@ -2243,14 +2292,52 @@ public sealed class DatabaseService
         {
             DropPackageTempTables(connection);
 
+            // 单次扫描 Files 派生 pkg 与 hit，并给 hit(FileHash, Parent) 建临时索引以加速自连接（零正式库结构变更）。
             ExecuteNonQuery(
                 connection,
-                $"CREATE TEMP TABLE {PackageTempTable} AS {PackagePairPrefixSql} SELECT * FROM pkg;",
+                $"""
+                CREATE TEMP TABLE {FilesDerivedTempTable} AS
+                SELECT FileHash,
+                       FileSize,
+                       {PackagePathExpression} AS Parent
+                FROM Files
+                WHERE Status = $active;
+                """,
                 ("$active", FileStatuses.Active));
+
             ExecuteNonQuery(
                 connection,
-                $"CREATE TEMP TABLE {HitTempTable} AS {PackagePairPrefixSql} SELECT * FROM hit;",
-                ("$active", FileStatuses.Active));
+                $"""
+                CREATE TEMP TABLE {PackageTempTable} AS
+                SELECT Parent,
+                       COUNT(*)                   AS FileCount,
+                       COALESCE(SUM(FileSize), 0) AS TotalSize,
+                       COUNT(DISTINCT FileHash)   AS HashedFileCount
+                FROM {FilesDerivedTempTable}
+                GROUP BY Parent;
+                CREATE INDEX temp.IX_{PackageTempTable}_Parent ON {PackageTempTable}(Parent);
+                """);
+
+            ExecuteNonQuery(
+                connection,
+                $"""
+                CREATE TEMP TABLE {HitTempTable} AS
+                WITH hashed AS (
+                    SELECT FileHash, FileSize, Parent FROM {FilesDerivedTempTable} WHERE FileHash IS NOT NULL
+                ),
+                crossDup AS (
+                    SELECT FileHash
+                    FROM hashed
+                    GROUP BY FileHash
+                    HAVING COUNT(DISTINCT Parent) > 1
+                )
+                SELECT DISTINCT FileHash, Parent, FileSize
+                FROM hashed
+                WHERE FileHash IN (SELECT FileHash FROM crossDup);
+                CREATE INDEX temp.IX_{HitTempTable}_Hash_Parent ON {HitTempTable}(FileHash, Parent);
+                """);
+
+            ExecuteNonQuery(connection, $"DROP TABLE IF EXISTS {FilesDerivedTempTable};");
 
             var pairs = ReadSoundPackagePairs(connection, normalizedLimit);
             var truncated = pairs.Count > normalizedLimit;
@@ -2272,7 +2359,7 @@ public sealed class DatabaseService
     private static void DropPackageTempTables(SqliteConnection connection) =>
         ExecuteNonQuery(
             connection,
-            $"DROP TABLE IF EXISTS {PackageTempTable}; DROP TABLE IF EXISTS {HitTempTable};");
+            $"DROP TABLE IF EXISTS {FilesDerivedTempTable}; DROP TABLE IF EXISTS {PackageTempTable}; DROP TABLE IF EXISTS {HitTempTable};");
 
     private List<SoundPackagePair> ReadSoundPackagePairs(SqliteConnection connection, int limit)
     {
@@ -2492,6 +2579,173 @@ public sealed class DatabaseService
         }
 
         return FolderComparison.Build(profileA, profileB, filesA, filesB, truncated);
+    }
+
+    /// <summary>
+    /// 批量预加载一组音效包的文件与档案信息（单次线性扫描 Files，避免 O(包数 × 全库行数) 重复扫描）。
+    /// </summary>
+    internal Dictionary<string, (SoundPackageProfile Profile, List<FileSideInfo> Files, bool Truncated)> LoadPackageFilesBatch(
+        IReadOnlyCollection<string> packagePaths,
+        int maxFilesPerPackage = MaxDiffFilesPerSide)
+    {
+        var result = new Dictionary<string, (SoundPackageProfile, List<FileSideInfo>, bool)>(StringComparer.OrdinalIgnoreCase);
+        if (packagePaths.Count == 0)
+        {
+            return result;
+        }
+
+        var normalizedTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in packagePaths)
+        {
+            if (!string.IsNullOrWhiteSpace(raw))
+            {
+                normalizedTargets.Add(PathHelper.Normalize(raw));
+            }
+        }
+
+        if (normalizedTargets.Count == 0)
+        {
+            return result;
+        }
+
+        var normalizedLimit = Math.Clamp(maxFilesPerPackage, 1, MaxDiffFilesPerSide);
+        var buckets = new Dictionary<string, (int Count, long Size, HashSet<string> Hashes, Dictionary<string, (int Count, long Size)> Formats, List<FileSideInfo> Files, bool Truncated)>(StringComparer.OrdinalIgnoreCase);
+
+        using (var connection = OpenConnection())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = $"""
+                SELECT Filename, FullPath, FileSize, FileHash,
+                       Duration, SampleRate, BitDepth, Channels, Format, Bitrate,
+                       {PackagePathExpression} AS Parent
+                FROM Files
+                WHERE Status = $active;
+                """;
+            command.Parameters.AddWithValue("$active", FileStatuses.Active);
+
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                var parent = reader.GetString(10);
+                if (!normalizedTargets.Contains(parent))
+                {
+                    continue;
+                }
+
+                if (!buckets.TryGetValue(parent, out var bucket))
+                {
+                    bucket = (0, 0L, new HashSet<string>(StringComparer.Ordinal), new Dictionary<string, (int Count, long Size)>(StringComparer.OrdinalIgnoreCase), [], false);
+                }
+
+                var filename = reader.GetString(0);
+                var fullPath = reader.GetString(1);
+                var fileSize = reader.GetInt64(2);
+                var fileHash = reader.IsDBNull(3) ? null : reader.GetString(3);
+                var attrs = ReadAudioAttributes(reader, 4);
+
+                bucket.Count++;
+                bucket.Size += fileSize;
+                if (fileHash is not null)
+                {
+                    bucket.Hashes.Add(fileHash);
+                }
+
+                if (!string.IsNullOrWhiteSpace(attrs.Format))
+                {
+                    var prev = bucket.Formats.TryGetValue(attrs.Format, out var fc) ? fc : (Count: 0, Size: 0L);
+                    bucket.Formats[attrs.Format] = (prev.Count + 1, prev.Size + fileSize);
+                }
+
+                if (bucket.Files.Count < normalizedLimit)
+                {
+                    var prefixLength = parent.Length + 1;
+                    var rel = fullPath.Length > prefixLength ? fullPath[prefixLength..] : filename;
+                    bucket.Files.Add(new FileSideInfo(rel, fullPath, filename, fileSize, fileHash, attrs));
+                }
+                else
+                {
+                    bucket.Truncated = true;
+                }
+
+                buckets[parent] = bucket;
+            }
+        }
+
+        foreach (var path in normalizedTargets)
+        {
+            if (buckets.TryGetValue(path, out var b))
+            {
+                var fmtList = b.Formats
+                    .OrderByDescending(kv => kv.Value.Count)
+                    .ThenBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+                    .Select(kv => new PackageFormatCount(kv.Key, kv.Value.Count, kv.Value.Size))
+                    .ToList();
+                var profile = new SoundPackageProfile(
+                    path,
+                    PathHelper.LastSegment(path),
+                    b.Count,
+                    b.Size,
+                    b.Hashes.Count,
+                    new PackageFormatSummary(fmtList));
+                result[path] = (profile, b.Files, b.Truncated);
+            }
+            else
+            {
+                var empty = new SoundPackageProfile(path, PathHelper.LastSegment(path), 0, 0, 0, PackageFormatSummary.Empty);
+                result[path] = (empty, [], false);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>数据库健康状态快照（供设置与平台状态窗口显示）。</summary>
+    public DatabaseHealthSnapshot GetHealthSnapshot()
+    {
+        long sizeBytes = 0;
+        try
+        {
+            if (File.Exists(DatabaseFilePath))
+            {
+                sizeBytes = new FileInfo(DatabaseFilePath).Length;
+            }
+        }
+        catch
+        {
+            // 文件不可读时如实显示 0
+        }
+
+        using var connection = OpenConnection();
+        using var cmd = connection.CreateCommand();
+
+        cmd.CommandText = "PRAGMA journal_mode;";
+        var mode = cmd.ExecuteScalar() as string ?? "unknown";
+
+        cmd.CommandText = "SELECT COUNT(*) FROM Libraries;";
+        var libraries = Convert.ToInt64(cmd.ExecuteScalar()!);
+
+        cmd.CommandText = "SELECT COUNT(*), COUNT(FileHash) FROM Files;";
+        long totalFiles = 0;
+        long hashedFiles = 0;
+        using (var r = cmd.ExecuteReader())
+        {
+            if (r.Read())
+            {
+                totalFiles = r.GetInt64(0);
+                hashedFiles = r.GetInt64(1);
+            }
+        }
+
+        return new DatabaseHealthSnapshot(DatabaseFilePath, sizeBytes, mode, libraries, totalFiles, hashedFiles);
+    }
+
+    /// <summary>执行 SQLite VACUUM 整理碎片（耗时操作，调用方应持有 OperationGate）。</summary>
+    public void Vacuum()
+    {
+        using var connection = OpenConnection();
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = "VACUUM;";
+        cmd.ExecuteNonQuery();
     }
 
     /// <summary>
@@ -3153,7 +3407,8 @@ public sealed class DatabaseService
         var connection = new SqliteConnection(_connectionString);
         connection.Open();
 
-        // journal 模式是【连接级】的，新连接必须自己设一遍（null 时是空操作）
+        // 连接级锁等待超时 + journal 模式（null 时 ApplyJournalMode 是空操作）
+        ApplyBusyTimeout(connection);
         ApplyJournalMode(connection, _journalMode);
 
         return connection;
@@ -3166,16 +3421,19 @@ public sealed class DatabaseService
     /// <summary>
     /// 创建一个命令。
     ///
-    /// 没有批次时：新开一个连接，命令执行完由 CommandScope 负责关闭连接。
-    /// 有批次时：复用批次的连接和事务，命令执行完不关连接。
+    /// 没有批次（或调用方位于其他线程）时：新开一个连接，命令执行完由 CommandScope 负责关闭连接。
+    /// 当前线程处于批次内时：复用批次的连接和事务，命令执行完不关连接。
     /// </summary>
     private CommandScope CreateCommand()
     {
-        if (_batchConnection is not null)
+        lock (_batchLock)
         {
-            var batchedCommand = _batchConnection.CreateCommand();
-            batchedCommand.Transaction = _batchTransaction;
-            return new CommandScope(batchedCommand, ownedConnection: null);
+            if (_batchConnection is not null && Environment.CurrentManagedThreadId == _batchThreadId)
+            {
+                var batchedCommand = _batchConnection.CreateCommand();
+                batchedCommand.Transaction = _batchTransaction;
+                return new CommandScope(batchedCommand, ownedConnection: null);
+            }
         }
 
         var connection = OpenConnection();
@@ -3291,3 +3549,12 @@ public sealed class DatabaseService
         }
     }
 }
+
+/// <summary>数据库只读健康快照。</summary>
+public sealed record DatabaseHealthSnapshot(
+    string FilePath,
+    long FileSizeBytes,
+    string JournalMode,
+    long LibraryCount,
+    long TotalFileCount,
+    long HashedFileCount);

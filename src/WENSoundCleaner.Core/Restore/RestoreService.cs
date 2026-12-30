@@ -1,4 +1,5 @@
 using WENSoundCleaner.Core.Database;
+using WENSoundCleaner.Core.Jobs;
 using WENSoundCleaner.Core.Models;
 using WENSoundCleaner.Core.Platform;
 
@@ -67,6 +68,7 @@ public sealed class RestoreService : IRestoreService
     private readonly IRecycleBinLocator _locator;
     private readonly IRestoreFileMover _mover;
     private readonly IPlatformEventSink _events;
+    private readonly OperationGate? _gate;
 
     private int _batchSize = DefaultBatchSize;
 
@@ -81,12 +83,14 @@ public sealed class RestoreService : IRestoreService
     /// Platform 事件出口（可选）。不传 = <see cref="NullPlatformEventSink"/>，
     /// 行为与 V1.0.0 完全一致。
     /// </param>
+    /// <param name="gate">可选的操作闸门（生产环境必传）。</param>
     public RestoreService(
         DatabaseService database,
         IRecycleBinParser parser,
         IRecycleBinLocator locator,
         IRestoreFileMover mover,
-        IPlatformEventSink? events = null)
+        IPlatformEventSink? events = null,
+        OperationGate? gate = null)
     {
         ArgumentNullException.ThrowIfNull(database);
         ArgumentNullException.ThrowIfNull(parser);
@@ -98,6 +102,7 @@ public sealed class RestoreService : IRestoreService
         _locator = locator;
         _mover = mover;
         _events = events ?? NullPlatformEventSink.Instance;
+        _gate = gate;
     }
 
     /// <inheritdoc />
@@ -585,6 +590,22 @@ public sealed class RestoreService : IRestoreService
     {
         var batchId = BatchId.New();
         var items = OrderForExecution(plan);
+
+        using var gateLease = _gate?.TryEnter(OperationGate.ScopeRestore);
+        if (_gate is not null && gateLease is null)
+        {
+            var rejected = items
+                .Select(item => new RestoreItemResult(
+                    FileId: item.FileId,
+                    OriginalPath: item.OriginalPath,
+                    Filename: item.Filename,
+                    FileSize: item.FileSize ?? 0,
+                    Outcome: RestoreItemOutcome.NotProcessed,
+                    Reason: $"另一个文件操作正在进行中（{_gate.CurrentOperation}），本次恢复未开始。",
+                    CreatedDirectory: false))
+                .ToList();
+            return new RestoreResult(batchId, cancelled: false, rejected);
+        }
 
         var results = new List<RestoreItemResult>(items.Count);
         var restored = 0;

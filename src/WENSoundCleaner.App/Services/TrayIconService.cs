@@ -41,6 +41,7 @@ internal sealed class TrayIconService : ITrayPresenter
     public TrayIconService()
     {
         _menu = BuildMenu();
+        ThemeManager.ThemeChanged += OnThemeChanged;
 
         var icon = ResolveIcon(out var ownedIcon);
         _ownedIcon = ownedIcon;
@@ -152,6 +153,7 @@ internal sealed class TrayIconService : ITrayPresenter
         }
 
         _disposed = true;
+        ThemeManager.ThemeChanged -= OnThemeChanged;
 
         // 【顺序不能反】先 Visible = false 再 Dispose。
         // 直接 Dispose 有时会在通知区域留下一个「幽灵图标」：
@@ -179,7 +181,14 @@ internal sealed class TrayIconService : ITrayPresenter
 
     private ContextMenuStrip BuildMenu()
     {
-        var menu = new ContextMenuStrip();
+        var palette = ThemeManager.CurrentPalette;
+        var menu = new ContextMenuStrip
+        {
+            BackColor = ParseColor(palette.Panel),
+            ForeColor = ParseColor(palette.Text),
+            ShowImageMargin = false,
+            Renderer = new StudioTrayMenuRenderer(),
+        };
 
         // 菜单的内容和顺序由 Core 的 TrayMenu 决定（那里能被测试直接断言），
         // 这里只负责「照着那张表往 WinForms 菜单里塞控件」。
@@ -195,6 +204,68 @@ internal sealed class TrayIconService : ITrayPresenter
         }
 
         return menu;
+    }
+
+    private void OnThemeChanged(object? sender, ThemePalette palette)
+    {
+        if (_disposed) return;
+        try
+        {
+            var panel = ParseColor(palette.Panel);
+            var text = ParseColor(palette.Text);
+            _menu.BackColor = panel;
+            _menu.ForeColor = text;
+            foreach (ToolStripItem item in _menu.Items)
+            {
+                item.BackColor = panel;
+                item.ForeColor = text;
+            }
+            _menu.Invalidate();
+        }
+        catch
+        {
+            // 托盘菜单已销毁或跨线程时忽略
+        }
+    }
+
+    private static Color ParseColor(string hex)
+    {
+        var trimmed = hex.TrimStart('#');
+        if (trimmed.Length == 8) trimmed = trimmed[2..];
+        var val = Convert.ToInt32(trimmed, 16);
+        return Color.FromArgb((val >> 16) & 0xFF, (val >> 8) & 0xFF, val & 0xFF);
+    }
+
+    private sealed class StudioTrayMenuRenderer : ToolStripProfessionalRenderer
+    {
+        public StudioTrayMenuRenderer() : base(new StudioTrayColorTable())
+        {
+            RoundedEdges = false;
+        }
+
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+        {
+            var palette = ThemeManager.CurrentPalette;
+            e.TextColor = e.Item.Enabled
+                ? ParseColor(palette.Text)
+                : ParseColor(palette.TextMuted);
+            base.OnRenderItemText(e);
+        }
+    }
+
+    private sealed class StudioTrayColorTable : ProfessionalColorTable
+    {
+        public override Color ToolStripDropDownBackground => ParseColor(ThemeManager.CurrentPalette.Panel);
+        public override Color ImageMarginGradientBegin => ParseColor(ThemeManager.CurrentPalette.Panel);
+        public override Color ImageMarginGradientMiddle => ParseColor(ThemeManager.CurrentPalette.Panel);
+        public override Color ImageMarginGradientEnd => ParseColor(ThemeManager.CurrentPalette.Panel);
+        public override Color MenuBorder => ParseColor(ThemeManager.CurrentPalette.Border);
+        public override Color MenuItemBorder => ParseColor(ThemeManager.CurrentPalette.AccentBorder);
+        public override Color MenuItemSelected => ParseColor(ThemeManager.CurrentPalette.Hover);
+        public override Color MenuItemSelectedGradientBegin => ParseColor(ThemeManager.CurrentPalette.Hover);
+        public override Color MenuItemSelectedGradientEnd => ParseColor(ThemeManager.CurrentPalette.Hover);
+        public override Color SeparatorDark => ParseColor(ThemeManager.CurrentPalette.BorderSubtle);
+        public override Color SeparatorLight => ParseColor(ThemeManager.CurrentPalette.BorderSubtle);
     }
 
     /// <summary>把菜单项的文字映射到它该触发的事件。</summary>
@@ -213,7 +284,13 @@ internal sealed class TrayIconService : ITrayPresenter
 
     private static ToolStripMenuItem CreateItem(string text, Action onClick)
     {
-        var item = new ToolStripMenuItem(text);
+        var palette = ThemeManager.CurrentPalette;
+        var item = new ToolStripMenuItem(text)
+        {
+            ForeColor = ParseColor(palette.Text),
+            BackColor = ParseColor(palette.Panel),
+            Padding = new Padding(8, 4, 16, 4),
+        };
         item.Click += (_, _) => onClick();
         return item;
     }

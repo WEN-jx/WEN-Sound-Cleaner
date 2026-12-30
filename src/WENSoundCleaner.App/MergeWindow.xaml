@@ -1,10 +1,12 @@
-﻿<Window x:Class="WENSoundCleaner.App.MergeWindow"
+<Window x:Class="WENSoundCleaner.App.MergeWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         mc:Ignorable="d"
         Title="合并音效包"
+        Icon="Assets/app.ico"
+        Background="{DynamicResource AudioToolBackgroundBrush}"
         Width="1020"
         Height="800"
         MinWidth="820"
@@ -56,7 +58,7 @@
         </ResourceDictionary>
     </Window.Resources>
 
-    <Grid Margin="16" Background="{StaticResource AudioToolBackgroundBrush}">
+    <Grid Margin="16" Background="{DynamicResource AudioToolBackgroundBrush}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -73,8 +75,8 @@
                        Style="{StaticResource AudioToolPageTitleText}"
                        FontSize="18" />
 
-            <Border Background="{StaticResource AudioToolCardBrush}"
-                    BorderBrush="{StaticResource AudioToolBorderBrush}"
+            <Border Background="{DynamicResource AudioToolCardBrush}"
+                    BorderBrush="{DynamicResource AudioToolBorderBrush}"
                     BorderThickness="1"
                     CornerRadius="8"
                     Padding="14,11"
@@ -84,12 +86,12 @@
                     <TextBlock x:Name="MergeSourceText"
                                Text="{Binding SourceText}"
                                Style="{StaticResource AudioToolBodyText}"
-                               Foreground="{StaticResource AudioToolTextSecondaryBrush}" />
+                               Foreground="{DynamicResource AudioToolTextSecondaryBrush}" />
 
                     <TextBlock x:Name="MergeTargetText"
                                Text="{Binding TargetText}"
                                Style="{StaticResource AudioToolBodyText}"
-                               Foreground="{StaticResource AudioToolAccentBrush}"
+                               Foreground="{DynamicResource AudioToolAccentBrush}"
                                FontWeight="SemiBold"
                                Margin="0,5,0,0" />
                 </StackPanel>
@@ -175,7 +177,7 @@
                             <TextBlock x:Name="ConflictCountText"
                                        Text="{Binding ConflictText}"
                                        Style="{StaticResource AudioToolBodyText}"
-                                       Foreground="{StaticResource AudioToolDangerBrush}"
+                                       Foreground="{DynamicResource AudioToolDangerBrush}"
                                        Margin="0,3,0,0" />
                             <TextBlock x:Name="TargetOnlyText"
                                        Text="{Binding TargetOnlyText}"
@@ -185,7 +187,7 @@
                             <TextBlock x:Name="NothingToDoText"
                                        Text="这两个音效包之间没有任何需要复制的文件 —— 开始合并不会做任何事。"
                                        Style="{StaticResource AudioToolBodyText}"
-                                       Foreground="{StaticResource AudioToolAccentBrush}"
+                                       Foreground="{DynamicResource AudioToolAccentBrush}"
                                        Margin="0,8,0,0"
                                        Visibility="{Binding HasNothingToDo, Converter={StaticResource BoolToVis}}" />
                         </StackPanel>
@@ -193,8 +195,8 @@
 
                     <!-- 内容冲突（需求 §八）：A / B 并排，只读 -->
                     <Border x:Name="ConflictSection"
-                            Background="{StaticResource AudioToolDangerSoftBrush}"
-                            BorderBrush="{StaticResource AudioToolDangerBorderBrush}"
+                            Background="{DynamicResource AudioToolDangerSoftBrush}"
+                            BorderBrush="{DynamicResource AudioToolDangerBorderBrush}"
                             BorderThickness="1"
                             CornerRadius="8"
                             Padding="14,12"
@@ -204,7 +206,7 @@
                         <StackPanel>
                             <TextBlock Text="内容冲突（同名但内容不同）"
                                        Style="{StaticResource AudioToolCardTitleText}"
-                                       Foreground="{StaticResource AudioToolDangerBrush}" />
+                                       Foreground="{DynamicResource AudioToolDangerBrush}" />
 
                             <TextBlock Text="同一条相对路径、两边内容不一样。合并【不会】动它们中的任何一个 —— 目标音效包里那一份保持原样，源音效包里的那一份也不会被复制过去。"
                                        Style="{StaticResource AudioToolMutedText}"
@@ -250,7 +252,7 @@
                                                     <StackPanel>
                                                         <TextBlock Text="A"
                                                                    Style="{StaticResource AudioToolSectionLabelText}"
-                                                                   Foreground="{StaticResource AudioToolAccentBrush}" />
+                                                                   Foreground="{DynamicResource AudioToolAccentBrush}" />
                                                         <TextBlock Text="{Binding AText}"
                                                                    Style="{StaticResource AudioToolBodyText}"
                                                                    FontSize="11"
@@ -266,7 +268,7 @@
                                                     <StackPanel>
                                                         <TextBlock Text="B"
                                                                    Style="{StaticResource AudioToolSectionLabelText}"
-                                                                   Foreground="{StaticResource AudioToolAccentBrush}" />
+                                                                   Foreground="{DynamicResource AudioToolAccentBrush}" />
                                                         <TextBlock Text="{Binding BText}"
                                                                    Style="{StaticResource AudioToolBodyText}"
                                                                    FontSize="11"
@@ -279,7 +281,7 @@
                                                            Text="{Binding NoteText}"
                                                            Style="{StaticResource AudioToolBodyText}"
                                                            FontSize="11"
-                                                           Foreground="{StaticResource AudioToolAccentBrush}"
+                                                           Foreground="{DynamicResource AudioToolAccentBrush}"
                                                            Margin="0,7,0,0" />
                                             </Grid>
                                         </DataTemplate>
@@ -290,7 +292,7 @@
                             <TextBlock x:Name="ConflictNoteText"
                                        Text="{Binding ConflictNoteText}"
                                        Style="{StaticResource AudioToolBodyText}"
-                                       Foreground="{StaticResource AudioToolDangerBrush}"
+                                       Foreground="{DynamicResource AudioToolDangerBrush}"
                                        Margin="0,8,0,0" />
                         </StackPanel>
                     </Border>
@@ -362,7 +364,7 @@
                                                Text="{Binding Note}"
                                                Style="{StaticResource AudioToolBodyText}"
                                                FontSize="11"
-                                               Foreground="{StaticResource AudioToolWarnBrush}" />
+                                               Foreground="{DynamicResource AudioToolWarnBrush}" />
                                 </Grid>
                             </DataTemplate>
                         </ListBox.ItemTemplate>

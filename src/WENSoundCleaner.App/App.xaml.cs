@@ -53,6 +53,8 @@ public partial class App : System.Windows.Application
 {
     private SingleInstanceSession? _singleInstance;
     private AppServices? _services;
+    internal AppServices? Services => _services;
+    internal MainViewModel? ViewModel => _viewModel;
     private MainViewModel? _viewModel;
     private MainWindow? _window;
     private ITrayPresenter? _tray;
@@ -85,6 +87,9 @@ public partial class App : System.Windows.Application
     {
         base.OnStartup(e);
 
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
+        AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
+
         try
         {
             if (!ClaimSingleInstance())
@@ -98,8 +103,8 @@ public partial class App : System.Windows.Application
                 Shutdown(0);
                 return;
             }
-
-            StartApplication();
+            // 注意：ClaimSingleInstance() 内部已通过 _singleInstance.Start(StartApplication) 启动主窗口，
+            // 此处不可再次调用 StartApplication()，否则每次双击都会弹出两个主窗口！
         }
         catch (Exception exception)
         {
@@ -206,6 +211,7 @@ public partial class App : System.Windows.Application
         // 也避免「字段在两次使用之间可能被改掉」的可空性告警。
         var services = AppServices.CreateDefault();
         _services = services;
+        ThemeManager.Initialize(services.UiSettings);
         _viewModel = new MainViewModel(services);
 
         _window = new MainWindow(_viewModel);
@@ -624,7 +630,36 @@ public partial class App : System.Windows.Application
         //    放在【最后】的理由：进程还在收摊（摘托盘、停后台任务）的时候，
         //    别的实例不该抢进来 —— 那时数据库和任务都还没停干净。
         _singleInstance?.Dispose();
+        ThemeManager.Shutdown();
 
         base.OnExit(e);
+    }
+
+    private void OnDispatcherUnhandledException(object sender, System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e)
+    {
+        var logger = _services?.Logger ?? new FilePlatformLogger(AppPaths.Default.LogsDirectory);
+        logger.Error("界面线程未处理异常", e.Exception);
+
+        try
+        {
+            MessageBox.Show(
+                $"界面出现未预期错误（详情已写入 Logs\\cleaner.log）：\n\n{e.Exception.Message}",
+                AppInfo.Name,
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+        }
+        catch
+        {
+            // 弹窗自身不可用时仅依赖日志文件
+        }
+
+        e.Handled = true;
+    }
+
+    private void OnDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)
+    {
+        var logger = _services?.Logger ?? new FilePlatformLogger(AppPaths.Default.LogsDirectory);
+        var ex = e.ExceptionObject as Exception;
+        logger.Error($"后台线程未处理异常（IsTerminating={e.IsTerminating}）: {e.ExceptionObject}", ex);
     }
 }

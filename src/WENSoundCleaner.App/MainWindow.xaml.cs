@@ -95,6 +95,9 @@ public partial class MainWindow : Window
         ArgumentNullException.ThrowIfNull(viewModel);
 
         InitializeComponent();
+        ThemeManager.ApplyToWindow(this);
+        UpdateThemeMenuCheckmarks();
+        ThemeManager.ThemeChanged += OnThemeChanged;
 
         _viewModel = viewModel;
         DataContext = _viewModel;
@@ -247,6 +250,50 @@ public partial class MainWindow : Window
         Shell.Open(ShellPanel.TaskCenter);
     }
 
+    /// <summary>菜单项：设置与平台状态。</summary>
+    private void MoreMenuSettingsButton_Click(object sender, RoutedEventArgs e)
+    {
+        Shell.Close(ShellPanel.MoreMenu);
+        var services = (Application.Current as App)?.Services;
+        if (services is null)
+        {
+            ShowInformation("设置与平台状态", "当前处于独立测试视图模式，无可用的本地服务容器。");
+            return;
+        }
+
+        new SettingsWindow(services) { Owner = this }.ShowDialog();
+    }
+
+    private void MoreMenuThemeOption_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string raw })
+        {
+            return;
+        }
+
+        var pref = ThemeManager.ParsePreference(raw);
+        var store = (Application.Current as App)?.Services?.UiSettings;
+        ThemeManager.Apply(pref, store);
+        ThemeManager.ApplyToWindow(this);
+        UpdateThemeMenuCheckmarks();
+    }
+
+    private void OnThemeChanged(object? sender, ThemePalette palette) =>
+        UpdateThemeMenuCheckmarks();
+
+    private void UpdateThemeMenuCheckmarks()
+    {
+        var current = ThemeManager.CurrentPreference;
+        SetThemeItemLabel(ThemeFollowSystemButton, ThemePreference.FollowSystem, "跟随系统", current);
+        SetThemeItemLabel(ThemeDarkButton, ThemePreference.Dark, "黑夜工作室", current);
+        SetThemeItemLabel(ThemeLightButton, ThemePreference.Light, "明亮白天", current);
+        SetThemeItemLabel(ThemeWarmSlateButton, ThemePreference.WarmSlate, "石墨暖灰", current);
+        SetThemeItemLabel(ThemeMidnightButton, ThemePreference.Midnight, "午夜深蓝", current);
+    }
+
+    private static void SetThemeItemLabel(Button button, ThemePreference option, string label, ThemePreference current) =>
+        button.Content = option == current ? $"✓ {label}" : $"   {label}";
+
     /// <summary>
     /// 点了菜单外面（主工作区里任何地方）→ 关掉菜单。
     ///
@@ -329,6 +376,9 @@ public partial class MainWindow : Window
     private void DismissLibraryChangeBanner_Click(object sender, RoutedEventArgs e) =>
         _viewModel.DismissLibraryChangeNotice();
 
+    private void ClearNotificationsButton_Click(object sender, RoutedEventArgs e) =>
+        _viewModel.ClearNotifications();
+
     /// <summary>
     /// 点窗口的 × 时，是【隐藏】还是【退出程序】。
     ///
@@ -383,6 +433,7 @@ public partial class MainWindow : Window
         // 它会继续在界面线程上跑，没有任何意义。
         _taskNoticeTimer.Stop();
         _viewModel.TaskNoticeChanged -= OnTaskNoticeChanged;
+        ThemeManager.ThemeChanged -= OnThemeChanged;
 
         if (!HideOnClose)
         {

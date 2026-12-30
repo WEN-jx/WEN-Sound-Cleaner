@@ -648,11 +648,23 @@ public sealed class PlatformGateway : IPlatformGateway
                 break;
 
             case OutboundEventKind.HashCompleted:
-            case OutboundEventKind.FileDeleted:
-            case OutboundEventKind.FileRestored:
-            case OutboundEventKind.FileMissing:
             {
-                // 1.4 起有了 SetAssetFileState：文件消失不再等于"无法上报"。
+                // Platform 1.4 尚无独立的「仅更新文件哈希」写接口，切勿误标为 Missing！
+                // 若文件记录尚未建立资产快照，这里仅诚实记日志（新建资产会在 FileDiscovered/FileMoved 触发时携带哈希）。
+                var file = _database.GetFileById(item.FileId);
+                if (file is null)
+                {
+                    break;
+                }
+
+                _log.Info(
+                    $"HashCompleted：本地哈希已写入 fileId={item.FileId}（hash={item.FileHash ?? file.FileHash}）；"
+                    + "当前协议无独立更新哈希接口，保持文件在线状态不变。");
+                break;
+            }
+
+            case OutboundEventKind.FileRestored:
+            {
                 var file = _database.GetFileById(item.FileId);
                 if (file is null)
                 {
@@ -663,7 +675,35 @@ public sealed class PlatformGateway : IPlatformGateway
                 if (!lookup.Found || lookup.File is null)
                 {
                     _log.Info(
-                        $"FileMissing：Platform 侧没有这个路径的绑定（fileId={item.FileId}），"
+                        $"FileRestored：Platform 侧没有该路径绑定（fileId={item.FileId}），"
+                        + "说明它从未被上报过，无需变更状态。");
+                    break;
+                }
+
+                var target = AssetStateMapping.IsVolumeOnline(file.FullPath)
+                    ? AssetFileState.Active
+                    : AssetFileState.OfflineVolume;
+
+                await client.SetAssetFileStateAsync(lookup.File.FileId, target, ct).ConfigureAwait(false);
+                _log.Info($"FileRestored：已恢复文件状态 fileId={lookup.File.FileId} → {target}");
+                break;
+            }
+
+            case OutboundEventKind.FileDeleted:
+            case OutboundEventKind.FileMissing:
+            {
+                // 1.4 起有了 SetAssetFileState：文件进入回收站或磁盘缺失时上报对应状态。
+                var file = _database.GetFileById(item.FileId);
+                if (file is null)
+                {
+                    break;
+                }
+
+                var lookup = await client.GetAssetFileByPathAsync(file.FullPath, ct).ConfigureAwait(false);
+                if (!lookup.Found || lookup.File is null)
+                {
+                    _log.Info(
+                        $"{item.Kind}：Platform 侧没有这个路径的绑定（fileId={item.FileId}），"
                         + "说明它从未被上报过，无需变更状态。");
                     break;
                 }
@@ -674,7 +714,7 @@ public sealed class PlatformGateway : IPlatformGateway
                     : AssetFileState.OfflineVolume;
 
                 await client.SetAssetFileStateAsync(lookup.File.FileId, target, ct).ConfigureAwait(false);
-                _log.Info($"已上报文件状态：fileId={lookup.File.FileId} → {target}");
+                _log.Info($"{item.Kind}：已上报文件状态 fileId={lookup.File.FileId} → {target}");
                 break;
             }
 

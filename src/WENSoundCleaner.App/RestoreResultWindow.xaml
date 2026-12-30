@@ -5,30 +5,23 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         mc:Ignorable="d"
         Title="恢复结果"
+        Icon="Assets/app.ico"
+        Background="{DynamicResource AudioToolBackgroundBrush}"
         Width="840" Height="600"
         MinWidth="640" MinHeight="440"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False">
 
     <Window.Resources>
-        <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Themes/AudioToolTheme.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+        </ResourceDictionary>
     </Window.Resources>
 
-    <!--
-        ============================================================
-        恢复结果
-        ============================================================
-        这里报的是【实际】结果：
-          · 已恢复 —— 文件真的回到了原路径，数据库状态也改回「正常」；
-          · 失败 —— 试过了，搬不动（被占用 / 没权限 / 大小对不上）；
-          · 跳过 —— 试都没试（原位置已经有文件了、状态已经不是 DELETED）；
-          · 未处理 —— 取消之后没轮到的，保持原状。
-
-        没成功的项全部列在下面，逐条给出原因 ——
-        它们【仍然在回收站里】，用户可以稍后再试一次。
-    -->
-
-    <Grid Margin="16">
+    <Grid Margin="18">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -41,70 +34,64 @@
         <TextBlock Grid.Row="0"
                    x:Name="RestoreResultHeadlineText"
                    Text="{Binding HeadlineText}"
-                   FontSize="16"
-                   FontWeight="SemiBold"
-                   TextWrapping="Wrap" />
+                   Style="{StaticResource AudioToolDialogTitleText}" />
 
-        <Grid Grid.Row="1" Margin="0,12,0,0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-            </Grid.RowDefinitions>
+        <Border Grid.Row="1" Style="{StaticResource AudioToolCard}" Padding="14,12" Margin="0,12,0,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="168" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
 
-            <TextBlock Grid.Row="0" Grid.Column="0" Text="已恢复到原位置" Width="150" Margin="0,0,8,4" />
-            <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Margin="0,0,0,4">
-                <TextBlock x:Name="RestoreResultRestoredCountText" Text="{Binding RestoredCountText}" FontWeight="SemiBold" />
-                <TextBlock Text="　合计 " Foreground="Gray" />
-                <TextBlock x:Name="RestoreResultRestoredBytesText" Text="{Binding RestoredBytesText}" FontWeight="SemiBold" />
-            </StackPanel>
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="已恢复到原位置" Style="{StaticResource AudioToolSecondaryText}" Margin="0,0,8,5" />
+                <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Margin="0,0,0,5">
+                    <TextBlock x:Name="RestoreResultRestoredCountText" Text="{Binding RestoredCountText}" Style="{StaticResource AudioToolOkText}" FontWeight="SemiBold" />
+                    <TextBlock Text="　合计 " Style="{StaticResource AudioToolMutedText}" VerticalAlignment="Center" />
+                    <TextBlock x:Name="RestoreResultRestoredBytesText" Text="{Binding RestoredBytesText}" Style="{StaticResource AudioToolOkText}" FontWeight="SemiBold" />
+                </StackPanel>
 
-            <TextBlock Grid.Row="1" Grid.Column="0" Text="失败" Width="150" Margin="0,0,8,4" />
-            <TextBlock Grid.Row="1" Grid.Column="1"
-                       x:Name="RestoreResultFailedCountText"
-                       Text="{Binding FailedCountText}" Margin="0,0,0,4" />
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="失败" Style="{StaticResource AudioToolSecondaryText}" Margin="0,0,8,5" />
+                <TextBlock Grid.Row="1" Grid.Column="1" x:Name="RestoreResultFailedCountText"
+                           Text="{Binding FailedCountText}" Style="{StaticResource AudioToolBodyText}" Margin="0,0,0,5" />
 
-            <TextBlock Grid.Row="2" Grid.Column="0" Text="跳过（原位置已有文件）" Width="150" Margin="0,0,8,4" />
-            <TextBlock Grid.Row="2" Grid.Column="1"
-                       x:Name="RestoreResultSkippedCountText"
-                       Text="{Binding SkippedCountText}" Margin="0,0,0,4" />
+                <TextBlock Grid.Row="2" Grid.Column="0" Text="跳过（原位置已有文件）" Style="{StaticResource AudioToolSecondaryText}" Margin="0,0,8,5" />
+                <TextBlock Grid.Row="2" Grid.Column="1" x:Name="RestoreResultSkippedCountText"
+                           Text="{Binding SkippedCountText}" Style="{StaticResource AudioToolBodyText}" Margin="0,0,0,5" />
 
-            <TextBlock Grid.Row="3" Grid.Column="0" Text="未处理（已取消）" Width="150" Margin="0,0,8,4" />
-            <TextBlock Grid.Row="3" Grid.Column="1"
-                       x:Name="RestoreResultNotProcessedCountText"
-                       Text="{Binding NotProcessedCountText}" Margin="0,0,0,4" />
+                <TextBlock Grid.Row="3" Grid.Column="0" Text="未处理（已取消）" Style="{StaticResource AudioToolSecondaryText}" Margin="0,0,8,5" />
+                <TextBlock Grid.Row="3" Grid.Column="1" x:Name="RestoreResultNotProcessedCountText"
+                           Text="{Binding NotProcessedCountText}" Style="{StaticResource AudioToolBodyText}" Margin="0,0,0,5" />
 
-            <TextBlock Grid.Row="4" Grid.Column="1"
-                       x:Name="RestoreResultCancelledText"
-                       Text="{Binding CancelledText}"
-                       Foreground="#A05000"
-                       TextWrapping="Wrap" />
-        </Grid>
+                <TextBlock Grid.Row="4" Grid.Column="1"
+                           x:Name="RestoreResultCancelledText"
+                           Text="{Binding CancelledText}"
+                           Style="{StaticResource AudioToolWarnText}" />
+            </Grid>
+        </Border>
 
-        <!-- 补建目录的说明（有才显示） -->
         <TextBlock Grid.Row="2"
                    x:Name="RestoreResultCreatedDirectoryText"
                    Text="{Binding CreatedDirectoryText}"
-                   Margin="0,10,0,0"
-                   Foreground="Gray"
-                   TextWrapping="Wrap"
+                   Style="{StaticResource AudioToolSecondaryText}"
+                   Margin="2,10,0,0"
                    Visibility="{Binding HasCreatedDirectory, Converter={StaticResource BoolToVisibility}}" />
 
         <TextBlock Grid.Row="3"
                    x:Name="RestoreResultIssuesNoteText"
                    Text="{Binding IssuesNoteText}"
-                   Margin="0,10,0,4"
-                   Foreground="Gray" />
+                   Style="{StaticResource AudioToolMutedText}"
+                   Margin="2,10,0,6" />
 
-        <!-- 没成功的项：逐条给出原因 -->
         <DataGrid Grid.Row="4"
                   x:Name="RestoreIssueDataGrid"
+                  Style="{StaticResource AudioToolDataGrid}"
                   ItemsSource="{Binding Issues}"
                   AutoGenerateColumns="False"
                   IsReadOnly="True"
@@ -115,7 +102,7 @@
                   HeadersVisibility="Column"
                   GridLinesVisibility="Horizontal">
             <DataGrid.Columns>
-                <DataGridTextColumn Header="结果" Binding="{Binding OutcomeText}" Width="70" />
+                <DataGridTextColumn Header="结果" Binding="{Binding OutcomeText}" Width="74" />
                 <DataGridTextColumn Header="文件名" Binding="{Binding Filename}" Width="2*" />
                 <DataGridTextColumn Header="原因" Binding="{Binding Reason}" Width="2*" />
                 <DataGridTextColumn Header="原路径" Binding="{Binding OriginalPath}" Width="3*">
@@ -129,15 +116,17 @@
             </DataGrid.Columns>
         </DataGrid>
 
-        <StackPanel Grid.Row="5" Margin="0,14,0,0">
-            <TextBlock Text="{Binding BatchIdText}" FontSize="11" Foreground="Gray" />
+        <DockPanel Grid.Row="5" Margin="0,14,0,0">
+            <TextBlock DockPanel.Dock="Left"
+                       Text="{Binding BatchIdText}"
+                       Style="{StaticResource AudioToolMonoText}"
+                       VerticalAlignment="Center" />
             <Button x:Name="CloseRestoreResultButton"
                     Content="关闭"
-                    Padding="18,6"
-                    Margin="0,8,0,0"
+                    Style="{StaticResource AudioToolAccentButton}"
                     HorizontalAlignment="Right"
                     IsCancel="True"
                     Click="CloseButton_Click" />
-        </StackPanel>
+        </DockPanel>
     </Grid>
 </Window>

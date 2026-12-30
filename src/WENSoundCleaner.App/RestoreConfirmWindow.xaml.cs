@@ -21,6 +21,7 @@ public partial class RestoreConfirmWindow : Window
         ArgumentNullException.ThrowIfNull(plan);
 
         InitializeComponent();
+        Services.ThemeManager.ApplyToWindow(this);
 
         ViewModel = new RestoreConfirmViewModel(plan);
         DataContext = ViewModel;

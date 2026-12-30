@@ -23,6 +23,8 @@ V1 只做一件事，但要求做对：**让用户安全地管理多个音频库
 | 启动时变化检测 | 下次启动时轻量比对「上次确认过的顶层结构」，只报告变化项 |
 | 系统托盘 | 关闭窗口不退出程序，任务进度可恢复 |
 | 单实例运行 | 第二次启动会把已有窗口叫到前台，而不是开第二个实例 |
+| 多主题外观（v2.0） | 支持「跟随系统 / 黑夜工作室 / 明亮白天 / 石墨暖灰 / 午夜深蓝」免重启切换 |
+| 智能整理重复包 | 先弹出整理方案预览，确认后合并独有音效并将重复包安全送入回收站 |
 
 ### 明确不做的事（V1 范围冻结）
 
@@ -58,14 +60,16 @@ V1 只做一件事，但要求做对：**让用户安全地管理多个音频库
 程序严格遵循**代码与数据完全分离**：
 
 ```
-E:\WEN Sound Cleaner Data\          ← 全部程序数据都在这里，删掉它 = 恢复出厂设置
+E:\WEN Sound Cleaner Data\          ← 全部程序数据都在这里（支持环境变量 WEN_SOUND_CLEANER_DATA_ROOT 覆盖）
 ├── Database\
-│   ├── wensoundcleaner.db          ← SQLite 数据库（3 张表：Libraries / Files / Operations）
+│   ├── wensoundcleaner.db          ← SQLite 数据库（4 张表：Libraries / Files / Operations / FileAssetMap）
 │   ├── pending-task.json           ← 未完成任务检查点（用于「继续上次任务」）
-│   └── ui-settings.json            ← 界面偏好
+│   ├── notifications.log           ← 最近 300 条消息记录
+│   └── ui-settings.json            ← 界面偏好（关闭提示开关、外观主题）
 ├── Snapshot\
 │   └── latest.snapshot.json        ← 启动变化检测用的状态快照（可以随时删除，会自动重建）
 ├── Logs\
+│   └── cleaner.log                 ← 滚动运行与异常日志
 ├── Cache\
 └── Backup\
 ```
@@ -169,8 +173,8 @@ docs/                             用户使用说明、已知问题
 
 | 套件 | 数量 | 说明 |
 | --- | --- | --- |
-| Core（`WENSoundCleaner.Tests`） | **699** | 单元 + 集成；含真实文件系统操作 |
-| 界面（`WENSoundCleaner.UiTests`） | **212** | 真的创建窗口、跑完整布局、挂全部绑定 |
+| Core（`WENSoundCleaner.Tests`） | **825** | 单元 + 集成；含 `NoPermanentDeleteTests` 源码铁律守卫 |
+| 界面（`WENSoundCleaner.UiTests`） | **240** | 真的创建窗口、跑完整布局、挂全部绑定 |
 
 界面测试之所以必须存在：XAML 的绑定路径、事件处理器名字、资源引用全是**运行期才解析的字符串**，编译期一律不报错。只跑 Core 测试完全可能全绿而程序一启动就崩。
 
@@ -188,15 +192,9 @@ dotnet run -c Release --project tools/WENSoundCleaner.Benchmarks -- --mode stage
 
 ## 七、关于版本与变更记录
 
-⚠️ **本目录不是 Git 仓库**（只有 `.gitignore`，没有 `.git`）。
-
-因此：
-
-- 没有提交历史，也没有版本标签；
-- 任何变更记录都必须以「文件清单 + 逐处说明」的形式给出，**不得伪造提交哈希或 tag**；
-- 版本号写在两个地方，改的时候必须同时改：
-  - `src/WENSoundCleaner.Core/AppInfo.cs` 的 `Version`（界面状态栏显示的就是它）
-  - `src/WENSoundCleaner.App/WENSoundCleaner.App.csproj` 的 `<Version>`（写入 exe 文件属性）
+本目录包含 `.git` 版本控制（日常迭代请先确认工作区状态）。版本号写在两个地方，改的时候必须同时改：
+- `src/WENSoundCleaner.Core/AppInfo.cs` 的 `Version`（当前 `2.0.0`，界面状态栏显示的就是它）
+- `src/WENSoundCleaner.App/WENSoundCleaner.App.csproj` 的 `<Version>` / `<AssemblyVersion>` / `<FileVersion>` / `<InformationalVersion>`（写入 exe 文件属性）
 
 ---
 

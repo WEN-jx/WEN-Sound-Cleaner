@@ -5,35 +5,23 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         mc:Ignorable="d"
         Title="确认恢复"
+        Icon="Assets/app.ico"
+        Background="{DynamicResource AudioToolBackgroundBrush}"
         Width="760" Height="620"
         MinWidth="580" MinHeight="440"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False">
 
     <Window.Resources>
-        <!-- WPF 自带的布尔→可见性转换器，不需要自己写一个 -->
-        <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Themes/AudioToolTheme.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+        </ResourceDictionary>
     </Window.Resources>
 
-    <!--
-        ============================================================
-        恢复之前的闸门
-        ============================================================
-        和 Stage 7 的清理确认窗口是一对：
-        那一个负责「送进回收站」，这一个负责「从回收站捞回来」。
-
-        这个窗口上必须同时说清两件事：
-          1. 能恢复什么（几个、多大）；
-          2. 【哪些恢复不了、为什么】—— 用户最容易误解的就是这一条。
-
-        右下角那个按钮必须叫「恢复文件」，用词要和真实动作一致，
-        绝不能写成「确定」或者「撤销」——
-        「撤销」听起来像是把程序状态回滚，而这里是真的在搬文件。
-
-        本文件里没有业务逻辑，所有文案都由 RestoreConfirmViewModel 预先算好。
-    -->
-
-    <Grid Margin="16">
+    <Grid Margin="18">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -45,75 +33,74 @@
 
         <TextBlock Grid.Row="0"
                    Text="即将把下面这些文件从 Windows 回收站恢复到原来的位置"
-                   FontSize="16"
-                   FontWeight="SemiBold"
-                   TextWrapping="Wrap" />
+                   Style="{StaticResource AudioToolDialogTitleText}" />
 
-        <!-- 两个关键数字 -->
-        <Grid Grid.Row="1" Margin="0,12,0,0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-            </Grid.RowDefinitions>
+        <Border Grid.Row="1" Style="{StaticResource AudioToolCard}" Padding="14,12" Margin="0,12,0,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="150" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
 
-            <TextBlock Grid.Row="0" Grid.Column="0" Text="可以恢复的文件" Width="150" Margin="0,0,8,4" />
-            <TextBlock Grid.Row="0" Grid.Column="1" x:Name="RestoreReadyCountText"
-                       Text="{Binding ReadyCountText}" Margin="0,0,0,4" FontWeight="SemiBold" />
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="可以恢复的文件" Style="{StaticResource AudioToolSecondaryText}" Margin="0,0,8,5" />
+                <TextBlock Grid.Row="0" Grid.Column="1" x:Name="RestoreReadyCountText"
+                           Text="{Binding ReadyCountText}" Style="{StaticResource AudioToolOkText}" FontWeight="SemiBold" Margin="0,0,0,5" />
 
-            <TextBlock Grid.Row="1" Grid.Column="0" Text="合计大小" Width="150" Margin="0,0,8,4" />
-            <TextBlock Grid.Row="1" Grid.Column="1" x:Name="RestoreReadyBytesText"
-                       Text="{Binding ReadyBytesText}" Margin="0,0,0,4" FontWeight="SemiBold" />
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="合计大小" Style="{StaticResource AudioToolSecondaryText}" Margin="0,0,8,5" />
+                <TextBlock Grid.Row="1" Grid.Column="1" x:Name="RestoreReadyBytesText"
+                           Text="{Binding ReadyBytesText}" Style="{StaticResource AudioToolBodyText}" FontWeight="SemiBold" Margin="0,0,0,5" />
 
-            <TextBlock Grid.Row="2" Grid.Column="0" Text="批次号" Width="150" Margin="0,0,8,0" />
-            <TextBlock Grid.Row="2" Grid.Column="1" x:Name="RestoreBatchIdText"
-                       Text="{Binding BatchIdText}" FontSize="11" Foreground="Gray" />
-        </Grid>
+                <TextBlock Grid.Row="2" Grid.Column="0" Text="批次号" Style="{StaticResource AudioToolSecondaryText}" Margin="0,0,8,0" />
+                <TextBlock Grid.Row="2" Grid.Column="1" x:Name="RestoreBatchIdText"
+                           Text="{Binding BatchIdText}" Style="{StaticResource AudioToolMonoText}" />
+            </Grid>
+        </Border>
 
-        <!-- 恢复不了的那些（有才显示） -->
+        <!-- 恢复不了的那些 -->
         <StackPanel Grid.Row="2" Margin="0,10,0,0">
-            <TextBlock Text="{Binding BlockedSummaryText}"
-                       Foreground="#A05000"
-                       TextWrapping="Wrap"
-                       Visibility="{Binding HasBlocked, Converter={StaticResource BoolToVisibility}}" />
-            <ItemsControl ItemsSource="{Binding BlockedReasons}" Margin="0,4,0,0">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <TextBlock Text="{Binding}" FontSize="11" Foreground="#A05000" TextWrapping="Wrap" />
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
+            <Border Style="{StaticResource AudioToolWarnBanner}"
+                    Visibility="{Binding HasBlocked, Converter={StaticResource BoolToVisibility}}">
+                <StackPanel>
+                    <TextBlock Text="{Binding BlockedSummaryText}" Style="{StaticResource AudioToolWarnText}" FontWeight="SemiBold" />
+                    <ItemsControl ItemsSource="{Binding BlockedReasons}" Margin="0,4,0,0">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding}" Style="{StaticResource AudioToolWarnText}" FontSize="11" Margin="0,1" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
 
-            <TextBlock Text="{Binding TruncationText}"
-                       Foreground="#A05000"
-                       Margin="0,6,0,0"
-                       TextWrapping="Wrap"
-                       Visibility="{Binding HasTruncation, Converter={StaticResource BoolToVisibility}}" />
+            <Border Style="{StaticResource AudioToolWarnBanner}"
+                    Margin="0,6,0,0"
+                    Visibility="{Binding HasTruncation, Converter={StaticResource BoolToVisibility}}">
+                <TextBlock Text="{Binding TruncationText}" Style="{StaticResource AudioToolWarnText}" />
+            </Border>
         </StackPanel>
 
         <!-- 待恢复文件预览 -->
-        <Border Grid.Row="3" BorderBrush="#DDDDDD" BorderThickness="1" Padding="8" Margin="0,12,0,0">
+        <Border Grid.Row="3" Style="{StaticResource AudioToolSunkenCard}" Padding="10" Margin="0,12,0,0">
             <DockPanel>
                 <TextBlock DockPanel.Dock="Bottom"
                            x:Name="RestorePreviewNoteText"
                            Text="{Binding PreviewNoteText}"
-                           FontSize="11"
-                           Foreground="Gray"
-                           Margin="0,6,0,0"
-                           TextWrapping="Wrap" />
+                           Style="{StaticResource AudioToolMutedText}"
+                           Margin="0,8,0,0" />
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <ItemsControl x:Name="RestorePreviewItemsControl" ItemsSource="{Binding PreviewPaths}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
                                 <TextBlock Text="{Binding}"
-                                           FontSize="11"
+                                           Style="{StaticResource AudioToolMonoText}"
                                            TextTrimming="CharacterEllipsis"
                                            ToolTip="{Binding}"
-                                           Margin="0,1" />
+                                           Margin="0,2" />
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
@@ -121,19 +108,14 @@
             </DockPanel>
         </Border>
 
-        <TextBlock Grid.Row="4"
-                   x:Name="RestoreWarningText"
-                   Text="{Binding WarningText}"
-                   Margin="0,12,0,0"
-                   Foreground="#A05000"
-                   TextWrapping="Wrap" />
+        <Border Grid.Row="4" Style="{StaticResource AudioToolWarnBanner}" Margin="0,12,0,0">
+            <TextBlock x:Name="RestoreWarningText"
+                       Text="{Binding WarningText}"
+                       Style="{StaticResource AudioToolWarnText}"
+                       FontSize="11.5" />
+        </Border>
 
-        <!--
-            按钮：取消在左，真正执行的在右，而且必须叫「恢复文件」。
-
-            同样刻意【不】给确认按钮设 IsDefault ——
-            回车不该直接开始搬文件。Esc / 关闭窗口都算取消。
-        -->
+        <!-- 刻意不设 IsDefault -->
         <StackPanel Grid.Row="5"
                     Orientation="Horizontal"
                     HorizontalAlignment="Right"
@@ -145,7 +127,7 @@
                     Click="CancelButton_Click" />
             <Button x:Name="ConfirmRestoreButton"
                     Content="恢复文件"
-                    Padding="18,6"
+                    Style="{StaticResource AudioToolAccentButton}"
                     Margin="10,0,0,0"
                     Click="ConfirmButton_Click" />
         </StackPanel>

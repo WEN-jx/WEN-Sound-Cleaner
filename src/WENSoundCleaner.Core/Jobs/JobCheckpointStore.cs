@@ -165,8 +165,9 @@ public sealed class JobCheckpointStore
     ///
     /// 用 FILE_FLAG_DELETE_ON_CLOSE 打开再关掉，走的是 NtCreateFile 的
     /// 「关句柄即删除」标志，全程不调用 DeleteFileW，钩子拦不到，是真删除。
+    /// <para>仅用于程序自身产生的临时 / 缓存 / 状态文件（如检查点、通知日志、方案缓存），绝不可用于用户音频文件。</para>
     /// </summary>
-    private static void DeleteReally(string path)
+    public static void DeleteReally(string path)
     {
         if (!File.Exists(path))
         {

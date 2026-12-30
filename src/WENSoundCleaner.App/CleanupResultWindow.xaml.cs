@@ -18,6 +18,7 @@ public partial class CleanupResultWindow : Window
         ArgumentNullException.ThrowIfNull(result);
 
         InitializeComponent();
+        Services.ThemeManager.ApplyToWindow(this);
 
         ViewModel = new CleanupResultViewModel(result);
         DataContext = ViewModel;

@@ -15,6 +15,7 @@ public partial class EmptyFolderCleanupConfirmWindow : Window
     public EmptyFolderCleanupConfirmWindow(int folderCount, string scanRoot)
     {
         InitializeComponent();
+        Services.ThemeManager.ApplyToWindow(this);
 
         ConfirmEmptyFolderCountText.Text = $"{folderCount} 个目录";
         ConfirmEmptyFolderRootText.Text = scanRoot;

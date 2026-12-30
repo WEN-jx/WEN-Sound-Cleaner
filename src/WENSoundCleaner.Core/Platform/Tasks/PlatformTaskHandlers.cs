@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using WENSoundCleaner.Core.Database;
 using WENSoundCleaner.Core.Files;
 using WENSoundCleaner.Core.Hashing;
+using WENSoundCleaner.Core.Jobs;
 using WENSoundCleaner.Core.Models;
 using WENSoundCleaner.Core.Workflows;
 using WEN.Audio.Contracts;
@@ -46,11 +47,16 @@ public sealed class HashAssetTaskHandler : IPlatformTaskHandler
 {
     private readonly DatabaseService _database;
     private readonly IPlatformEventSink _events;
+    private readonly OperationGate? _gate;
 
-    public HashAssetTaskHandler(DatabaseService database, IPlatformEventSink? events = null)
+    public HashAssetTaskHandler(
+        DatabaseService database,
+        IPlatformEventSink? events = null,
+        OperationGate? gate = null)
     {
         _database = database ?? throw new ArgumentNullException(nameof(database));
         _events = events ?? NullPlatformEventSink.Instance;
+        _gate = gate;
     }
 
     /// <inheritdoc />
@@ -99,6 +105,22 @@ public sealed class HashAssetTaskHandler : IPlatformTaskHandler
     public Task<PlatformTaskExecution> ExecuteAsync(PlatformTaskContext context, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(context);
+
+        using var gateLease = _gate?.TryEnter(OperationGate.ScopeHash);
+        if (_gate is not null && gateLease is null)
+        {
+            return Task.FromResult(new PlatformTaskExecution(
+                0,
+                0,
+                context.Targets.Count,
+                [],
+                [new TaskError
+                {
+                    Code = "OPERATION_BUSY",
+                    Message = $"另一个文件操作正在进行中（{_gate.CurrentOperation}），本次哈希计算未开始。",
+                }],
+                $"操作繁忙（{_gate.CurrentOperation}），本次任务已跳过。"));
+        }
 
         var success = 0;
         var failure = 0;

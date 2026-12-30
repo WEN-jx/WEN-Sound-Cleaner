@@ -20,6 +20,7 @@ public partial class PackageCleanupConfirmWindow : Window
         ArgumentNullException.ThrowIfNull(plan);
 
         InitializeComponent();
+        Services.ThemeManager.ApplyToWindow(this);
         DataContext = plan;
     }
 

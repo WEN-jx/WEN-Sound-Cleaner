@@ -73,8 +73,8 @@ public sealed class ScanWorkspace : IDisposable
         _connection = new SqliteConnection(connectionString);
         _connection.Open();
 
-        // journal 模式是【连接级】的，工作区自己开的连接也得设一遍。
-        // 传 null 时是空操作，生产行为完全不变。
+        // 连接级锁等待超时 + journal 模式（传 null 时 ApplyJournalMode 是空操作）
+        DatabaseService.ApplyBusyTimeout(_connection);
         DatabaseService.ApplyJournalMode(_connection, journalMode);
 
         // 临时表必须落在磁盘上的临时库。

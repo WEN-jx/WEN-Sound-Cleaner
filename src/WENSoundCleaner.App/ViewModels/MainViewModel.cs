@@ -154,6 +154,89 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     ///    所以它一直留着，直到用户点「知道了」。
     /// </summary>
     private string _libraryChangeNotice = string.Empty;
+    private readonly Lock _notificationIoLock = new();
+
+    private string NotificationLogPath => System.IO.Path.Combine(
+        _services.Paths.DatabaseDirectory, "notifications.log");
+
+    public System.Collections.ObjectModel.ObservableCollection<string> NotificationHistory { get; } = [];
+
+    public string NotificationEntryText => $"历史 {NotificationHistory.Count}";
+
+    public void RecordNotification(string message)
+    {
+        if (string.IsNullOrWhiteSpace(message)) return;
+        var sanitized = message.Replace('\r', ' ').Replace('\n', ' ').Trim();
+        var entry = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  {sanitized}";
+        NotificationHistory.Insert(0, entry);
+        while (NotificationHistory.Count > 300) NotificationHistory.RemoveAt(NotificationHistory.Count - 1);
+        OnPropertyChanged(nameof(NotificationEntryText));
+
+        var snapshot = NotificationHistory.Reverse().ToArray();
+        var path = NotificationLogPath;
+        var logger = _services.Logger;
+        _ = Task.Run(() =>
+        {
+            lock (_notificationIoLock)
+            {
+                try
+                {
+                    var dir = System.IO.Path.GetDirectoryName(path);
+                    if (!string.IsNullOrEmpty(dir)) System.IO.Directory.CreateDirectory(dir);
+                    var tmp = path + ".tmp";
+                    System.IO.File.WriteAllLines(tmp, snapshot, new System.Text.UTF8Encoding(false));
+                    System.IO.File.Move(tmp, path, overwrite: true);
+                }
+                catch (Exception ex)
+                {
+                    logger.Warn($"写入通知历史失败：{ex.Message}", ex);
+                }
+            }
+        });
+    }
+
+    public void LoadPersistedNotifications()
+    {
+        try
+        {
+            lock (_notificationIoLock)
+            {
+                if (!System.IO.File.Exists(NotificationLogPath)) return;
+                var lines = System.IO.File.ReadAllLines(NotificationLogPath, System.Text.Encoding.UTF8);
+                foreach (var line in lines.Reverse().Take(300))
+                {
+                    if (!string.IsNullOrWhiteSpace(line)) NotificationHistory.Add(line);
+                }
+            }
+            OnPropertyChanged(nameof(NotificationEntryText));
+        }
+        catch (Exception ex)
+        {
+            _services.Logger.Warn($"读取通知历史失败：{ex.Message}", ex);
+        }
+    }
+
+    public void ClearNotifications()
+    {
+        NotificationHistory.Clear();
+        OnPropertyChanged(nameof(NotificationEntryText));
+        var path = NotificationLogPath;
+        var logger = _services.Logger;
+        _ = Task.Run(() =>
+        {
+            lock (_notificationIoLock)
+            {
+                try
+                {
+                    JobCheckpointStore.DeleteReally(path);
+                }
+                catch (Exception ex)
+                {
+                    logger.Warn($"清空通知历史失败：{ex.Message}", ex);
+                }
+            }
+        });
+    }
 
     /// <summary>后台任务中心当前选中的页（0=扫描 1=Hash 2=补读）。界面上只是个视觉分组。</summary>
     private int _taskCenterTabIndex;
@@ -191,6 +274,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public MainViewModel(AppServices services)
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
+        LoadPersistedNotifications();
 
         // Progress<T> 会捕获【创建它时】的同步上下文。
         // 视图模型是在界面线程上构造的，所以进度回调会自动被切回界面线程，
@@ -527,6 +611,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public void ShowLibraryChangeNotice(string summary)
     {
         _libraryChangeNotice = summary ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(_libraryChangeNotice))
+        {
+            RecordNotification($"[音效库变动] {_libraryChangeNotice}");
+        }
 
         OnPropertyChanged(nameof(LibraryChangeNotice));
         OnPropertyChanged(nameof(HasLibraryChangeNotice));
@@ -2186,6 +2274,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         // DuplicateViewModel.RunCleanupAsync 里已经刷过一次重复面板，
         // 这里负责音频库摘要和「文件列表」页。
+        if (!string.IsNullOrWhiteSpace(Duplicates.CleanupStatusText))
+        {
+            RecordNotification($"[重复清理] {Duplicates.CleanupStatusText}");
+        }
         await RefreshLibrarySummaryAsync();
         await LoadPageAsync(1);
     }
@@ -2203,6 +2295,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         // RestoreViewModel.RunRestoreAsync 里已经刷过一次可撤销批次列表，
         // 这里负责重复面板、音频库摘要和「文件列表」页。
+        if (!string.IsNullOrWhiteSpace(Restore.StatusText))
+        {
+            RecordNotification($"[撤销恢复] {Restore.StatusText}");
+        }
         await Duplicates.RefreshAsync();
         await RefreshLibrarySummaryAsync();
         await LoadPageAsync(1);

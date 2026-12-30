@@ -100,7 +100,9 @@ public sealed class WindowsRecycleBinService : IRecycleBinService, IDirectoryRec
                 RecycleBinResult.Describe(RecycleFailureKind.FileNotFound));
         }
 
-        // ---------- 真正的动作 ----------
+        // ---------- 真正的动作（唯一会动用户文件的地方） ----------
+        // 使用 Microsoft.VisualBasic.FileIO + RecycleOption.SendToRecycleBin + UIOption.OnlyErrorDialogs，
+        // 严禁使用 SHFileOperation 或永久删除标志。
         Exception? thrown = null;
 
         try
@@ -112,20 +114,17 @@ public sealed class WindowsRecycleBinService : IRecycleBinService, IDirectoryRec
         }
         catch (Exception exception)
         {
-            // 先记下来，但【不】据此判定失败 —— 见类注释里的实测结论。
             thrown = exception;
         }
 
         // ---------- 以后置条件为准 ----------
         if (!File.Exists(fullPath))
         {
-            // 文件已经不在原路径上了。在 Environment.UserInteractive 为真、
-            // 且走的是 FOF_ALLOWUNDO 的 shell 删除的前提下，它只能进了回收站。
             return RecycleBinResult.Success();
         }
 
         return thrown is null
-            ? RecycleBinResult.Failure(RecycleFailureKind.RecycleBinFailed, "回收站操作失败，文件仍在原处。")
+            ? RecycleBinResult.Failure(RecycleFailureKind.RecycleBinFailed, "回收站操作失败，文件仍在原路径上（可能正被其他程序占用）。")
             : RecycleBinResult.FromException(thrown);
     }
 
@@ -232,7 +231,6 @@ public sealed class WindowsRecycleBinService : IRecycleBinService, IDirectoryRec
         }
         catch (Exception exception)
         {
-            // 和文件那条一样：先记下来，但【不】据此判定失败。
             thrown = exception;
         }
 
@@ -243,7 +241,7 @@ public sealed class WindowsRecycleBinService : IRecycleBinService, IDirectoryRec
         }
 
         return thrown is null
-            ? RecycleBinResult.Failure(RecycleFailureKind.RecycleBinFailed, "回收站操作失败，目录仍在原处。")
+            ? RecycleBinResult.Failure(RecycleFailureKind.RecycleBinFailed, "回收站目录操作失败，目录仍在原路径上（可能有文件被其他程序占用）。")
             : RecycleBinResult.FromException(thrown);
     }
 

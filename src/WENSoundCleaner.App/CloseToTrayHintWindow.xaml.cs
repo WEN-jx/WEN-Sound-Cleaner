@@ -11,7 +11,11 @@ namespace WENSoundCleaner.App;
 /// </summary>
 public partial class CloseToTrayHintWindow : Window
 {
-    public CloseToTrayHintWindow() => InitializeComponent();
+    public CloseToTrayHintWindow()
+    {
+        InitializeComponent();
+        Services.ThemeManager.ApplyToWindow(this);
+    }
 
     /// <summary>用户勾了「不再提示」。</summary>
     public bool DoNotShowAgain => DoNotShowAgainCheckBox.IsChecked == true;

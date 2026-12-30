@@ -36,6 +36,7 @@ public partial class PackageCleanupResultWindow : Window
         ArgumentNullException.ThrowIfNull(result);
 
         InitializeComponent();
+        Services.ThemeManager.ApplyToWindow(this);
 
         var rows = result.Items
             .Select(item => new PackageCleanupResultRow(

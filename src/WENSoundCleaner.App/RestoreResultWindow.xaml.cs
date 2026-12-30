@@ -18,6 +18,7 @@ public partial class RestoreResultWindow : Window
         ArgumentNullException.ThrowIfNull(result);
 
         InitializeComponent();
+        Services.ThemeManager.ApplyToWindow(this);
 
         ViewModel = new RestoreResultViewModel(result);
         DataContext = ViewModel;

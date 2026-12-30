@@ -1,0 +1,180 @@
+<Window x:Class="WENSoundCleaner.App.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d"
+        Title="设置与平台状态"
+        Icon="Assets/app.ico"
+        Width="680"
+        Height="720"
+        MinWidth="580"
+        MinHeight="600"
+        Background="{DynamicResource AudioToolBackgroundBrush}"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False">
+
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Themes/AudioToolTheme.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Window.Resources>
+
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0">
+            <TextBlock Text="设置与数据状态" Style="{StaticResource AudioToolDialogTitleText}" />
+            <TextBlock Text="这里可以开关与主平台的连接，也能查看和整理本地记录数据。"
+                       Style="{StaticResource AudioToolMutedText}"
+                       Margin="0,4,0,0" />
+        </StackPanel>
+
+        <ScrollViewer Grid.Row="1" Margin="0,14,0,0" VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="0,0,4,0">
+
+                <!-- 0. 外观主题（实时热切换，免重启生效） -->
+                <Border Style="{StaticResource AudioToolCard}" Margin="0,0,0,12">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="190" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                            <TextBlock Text="外观主题" Style="{StaticResource AudioToolCardTitleText}" />
+                            <TextBlock Text="选择后立即生效，不用重启软件；下次打开会自动记住。"
+                                       Style="{StaticResource AudioToolMutedText}"
+                                       Margin="0,3,0,0" />
+                        </StackPanel>
+                        <ComboBox Grid.Column="1"
+                                  x:Name="ThemeComboBox"
+                                  SelectedValuePath="Preference"
+                                  VerticalAlignment="Center"
+                                  SelectionChanged="ThemeComboBox_SelectionChanged">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding DisplayName}" />
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                    </Grid>
+                </Border>
+
+                <!-- 1. WEN Audio Platform 接入 -->
+                <Border Style="{StaticResource AudioToolCard}">
+                    <StackPanel>
+                        <DockPanel>
+                            <Border DockPanel.Dock="Right"
+                                    x:Name="PlatformStatusBadge"
+                                    Background="{DynamicResource AudioToolRaisedBrush}"
+                                    BorderBrush="{DynamicResource AudioToolBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="4"
+                                    Padding="8,2"
+                                    VerticalAlignment="Center">
+                                <TextBlock x:Name="PlatformStatusText"
+                                           Text="未启用"
+                                           Style="{StaticResource AudioToolMutedText}"
+                                           FontWeight="SemiBold" />
+                            </Border>
+                            <TextBlock Text="连接 WEN 主平台（可选）" Style="{StaticResource AudioToolCardTitleText}" />
+                        </DockPanel>
+
+                        <CheckBox x:Name="PlatformEnabledCheckBox"
+                                  Content="开启后，可与 Sound Library / Designer 共享音效记录（平时单用可保持关闭）"
+                                  Margin="0,12,0,0" />
+
+                        <Grid Margin="0,10,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="126" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="通道名称（留空默认）" Style="{StaticResource AudioToolSecondaryText}" VerticalAlignment="Center" />
+                            <TextBox Grid.Column="1"
+                                     x:Name="PlatformPipeNameTextBox"
+                                     ToolTip="一般留空即可，仅在同时运行多套平台时才需要填写" />
+                        </Grid>
+
+                        <TextBlock Text="设置文件位置" Style="{StaticResource AudioToolMutedText}" Margin="0,8,0,2" />
+                        <TextBlock x:Name="PlatformConfigPathText"
+                                   Style="{StaticResource AudioToolMonoText}"
+                                   TextWrapping="Wrap" />
+
+                        <Border Style="{StaticResource AudioToolAccentBanner}" Margin="0,9,0,0" Padding="10,7">
+                            <TextBlock Text="修改后点右下角「保存设置」，下次重启软件就会生效。"
+                                       Style="{StaticResource AudioToolMutedText}"
+                                       Foreground="{DynamicResource AudioToolTextSecondaryBrush}" />
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- 2. 数据库健康与维护 -->
+                <Border Style="{StaticResource AudioToolCard}" Margin="0,12,0,0">
+                    <StackPanel>
+                        <TextBlock Text="本地数据与维护" Style="{StaticResource AudioToolCardTitleText}" />
+
+                        <Grid Margin="0,10,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="116" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="数据文件" Style="{StaticResource AudioToolMutedText}" Margin="0,0,0,5" />
+                            <TextBlock Grid.Row="0" Grid.Column="1" x:Name="DbPathText" Style="{StaticResource AudioToolMonoText}" TextWrapping="Wrap" Margin="0,0,0,5" />
+
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="占用大小" Style="{StaticResource AudioToolMutedText}" Margin="0,0,0,5" />
+                            <TextBlock Grid.Row="1" Grid.Column="1" x:Name="DbSizeText" Style="{StaticResource AudioToolBodyText}" Margin="0,0,0,5" />
+
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="写入模式" Style="{StaticResource AudioToolMutedText}" Margin="0,0,0,5" />
+                            <TextBlock Grid.Row="2" Grid.Column="1" x:Name="DbJournalText" Style="{StaticResource AudioToolMonoText}" Margin="0,0,0,5" />
+
+                            <TextBlock Grid.Row="3" Grid.Column="0" Text="音效库 / 音频记录" Style="{StaticResource AudioToolMutedText}" Margin="0,0,0,5" />
+                            <TextBlock Grid.Row="3" Grid.Column="1" x:Name="DbCountsText" Style="{StaticResource AudioToolBodyText}" Margin="0,0,0,5" />
+
+                            <TextBlock Grid.Row="4" Grid.Column="0" Text="日志文件夹" Style="{StaticResource AudioToolMutedText}" />
+                            <TextBlock Grid.Row="4" Grid.Column="1" x:Name="LogsPathText" Style="{StaticResource AudioToolMonoText}" TextWrapping="Wrap" />
+                        </Grid>
+
+                        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                            <Button x:Name="AnalyzeDbButton" Content="刷新查询加速" ToolTip="执行 SQLite ANALYZE，让查重翻页更快" Click="AnalyzeDbButton_Click" />
+                            <Button x:Name="VacuumDbButton" Content="瘦身整理数据" ToolTip="执行 SQLite VACUUM，回收闲置空间（库大时可能需几秒）" Margin="8,0,0,0" Click="VacuumDbButton_Click" />
+                            <Button x:Name="OpenLogsFolderButton" Content="打开日志文件夹 ↗" Style="{StaticResource AudioToolSubtleButton}" Margin="8,0,0,0" Click="OpenLogsFolderButton_Click" />
+                        </StackPanel>
+
+                        <TextBlock x:Name="DbActionStatusText"
+                                   Text=""
+                                   Style="{StaticResource AudioToolMutedText}"
+                                   Margin="0,8,0,0" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+            <TextBlock x:Name="SaveFeedbackText"
+                       Text=""
+                       Style="{StaticResource AudioToolOkText}"
+                       VerticalAlignment="Center"
+                       Margin="0,0,12,0" />
+            <Button Content="关闭" Padding="18,6" IsCancel="True" Click="CloseButton_Click" />
+            <Button x:Name="SaveButton"
+                    Content="保存设置"
+                    Style="{StaticResource AudioToolAccentButton}"
+                    Margin="10,0,0,0"
+                    Click="SaveButton_Click" />
+        </StackPanel>
+    </Grid>
+</Window>

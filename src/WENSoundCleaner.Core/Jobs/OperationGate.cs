@@ -116,6 +116,15 @@ public sealed class OperationGate
     /// <summary>空文件夹清理的闸门名（R1）。</summary>
     public const string ScopeEmptyFolderCleanup = "清理空文件夹";
 
+    /// <summary>整包清理的闸门名。</summary>
+    public const string ScopePackageCleanup = "清理音效包";
+
+    /// <summary>从回收站恢复文件的闸门名。</summary>
+    public const string ScopeRestore = "恢复文件";
+
+    /// <summary>一键智能归并清理的闸门名。</summary>
+    public const string ScopeConsolidation = "一键智能归并";
+
     /// <summary>
     /// 补齐文件身份映射的闸门名。
     ///

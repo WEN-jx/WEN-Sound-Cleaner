@@ -35,19 +35,9 @@
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <!--
-                    ============================================================
-                    专业音频工具主题（深色）—— Stage 9.3
-                    ============================================================
-                    这里【只放键控样式】，一个隐式样式都没有。
-
-                    原因：本程序里只有「音效包重复清理」这一页（和它的合并窗口）
-                    是深色的，其余页面（精确重复 / 文件列表 / 撤销）仍然是浅色。
-                    只要这里混进一个隐式样式，它就会顺着 Application.Resources
-                    渗到每一个 Button / TextBox 上，把别的页面一起改掉 ——
-                    而且不会有任何编译错误，只会在界面上悄悄变形。
-
-                    所以想改哪个页面，就在那个页面里显式写
-                    Style="{StaticResource AudioTool...}"。
+                    WEN Studio Design System v1.0 · WEN Sound Cleaner（Emerald Teal #2DD4A0）。
+                    全程序 13 个窗口与对话框统一共享此暗色资源字典（零 Aero2 / 零白底泄露）。
+                    各独立窗口亦会自行合并该字典，确保脱离 Application 作用域的 STA 界面测试同样正确渲染。
                 -->
                 <ResourceDictionary Source="Themes/AudioToolTheme.xaml" />
             </ResourceDictionary.MergedDictionaries>

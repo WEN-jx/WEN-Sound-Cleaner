@@ -39,6 +39,13 @@ public sealed class UiSettings
     [JsonPropertyName("suppressCloseToTrayHint")]
     public bool SuppressCloseToTrayHint { get; set; }
 
+    /// <summary>
+    /// 外观主题偏好：FollowSystem / Dark / Light / WarmSlate / Midnight。
+    /// 默认 Dark（黑夜工作室）。无效值会在界面层安全回退到 Dark。
+    /// </summary>
+    [JsonPropertyName("theme")]
+    public string Theme { get; set; } = "Dark";
+
     /// <summary>默认设置。</summary>
     public static UiSettings Default => new();
 }
